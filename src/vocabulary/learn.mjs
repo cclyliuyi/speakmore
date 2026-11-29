@@ -1,0 +1,488 @@
+import { normalizeTerm, termKey, termLength } from "./terms.mjs";
+
+// 贴字后自动学习词典的纯逻辑模块：
+// 1. 定位用户在粘贴后手动改写的那一段，排除追加续写、纯粹删字、只改标点空格或整句重写；
+// 2. 在线下直接抽取完整人名（含复姓）与专有名词，在线时交给大模型抽取并严格校验返回值；
+// 3. 确保绝不学进单字汉字、原文已有的词、无意义数字或标点，避免污染用户的个人词典。
+
+const MAX_PASTED_LENGTH = 600;
+const MAX_LEARNED_TERMS = 5;
+const MAX_LEARNED_LENGTH = 32;
+const MAX_REWRITE_RATIO = 0.6;
+
+/** 中国常见单姓（覆盖绝大多数中文姓氏，用于把“章伟→张伟”“张唯→张伟”扩成完整人名，绝不学单字） */
+const COMMON_SURNAMES = new Set(
+  "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳酆鲍史唐费廉岑薛雷贺倪汤滕殷罗毕郝邬安常乐于时傅皮卞齐康伍余元卜顾孟平黄和穆萧尹姚邵湛汪祁毛禹狄米贝明臧计伏成戴谈宋茅庞熊纪舒屈项祝董梁杜阮蓝闵席季麻强贾路娄危江童颜郭梅盛林刁钟徐邱骆高夏蔡田樊胡凌霍虞万支柯昝管卢莫经房裘缪干解应宗丁宣贲邓郁单杭洪包诸左石崔吉钮龚程嵇邢滑裴陆荣翁荀羊於惠甄曲家封芮羿储靳汲邴糜松井段富巫乌焦巴弓牧隗山谷车侯宓蓬全郗班仰秋仲伊宫宁仇栾暴甘钭厉戎祖武符刘景詹束龙叶幸司韶郜黎蓟薄印宿白怀蒲邰从鄂索咸籍赖卓蔺屠蒙池乔阴郁胥能苍双闻莘党翟谭贡劳逄姬申扶堵冉宰郦雍郤璩桑桂濮牛寿通边扈燕冀郏浦尚农温别庄晏柴瞿阎充慕连茹习宦艾鱼容向古易慎戈廖庾终暨居衡步都耿满弘匡国文寇广禄阙东欧殳沃利蔚越夔隆师巩厍聂晁勾敖融冷訾辛阚那简饶空曾毋沙乜养鞠须丰巢关蒯相查后荆红游竺权逯盖益桓公万俟司马上官欧阳夏侯诸葛闻人东方赫连皇甫尉迟公羊澹台公冶宗政濮阳淳于单于太叔申屠公孙仲孙轩辕令狐钟离宇文长孙慕容鲜于闾丘司徒司空亓官司寇仉督子车颛孙端木巫马公西漆雕乐正壤驷公良拓跋夹谷宰父谷梁晋楚闫法汝鄢涂钦段干百里东郭南门呼延归海羊舌微生岳帅缑亢况后有琴梁丘左丘东门西门商牟佘佴伯赏南宫墨哈谯笪年爱阳佟第五言福"
+    .replace(/\s+/g, "")
+    .split(""),
+);
+
+const COMPOUND_SURNAMES = new Set([
+  "欧阳",
+  "太史",
+  "端木",
+  "上官",
+  "司马",
+  "东方",
+  "独孤",
+  "南宫",
+  "万俟",
+  "闻人",
+  "夏侯",
+  "诸葛",
+  "尉迟",
+  "公羊",
+  "赫连",
+  "澹台",
+  "皇甫",
+  "宗政",
+  "濮阳",
+  "公冶",
+  "太叔",
+  "申屠",
+  "公孙",
+  "慕容",
+  "仲孙",
+  "钟离",
+  "长孙",
+  "宇文",
+  "司徒",
+  "鲜于",
+  "司空",
+  "闾丘",
+  "子车",
+  "亓官",
+  "司寇",
+  "巫马",
+  "公西",
+  "颛孙",
+  "壤驷",
+  "公良",
+  "漆雕",
+  "乐正",
+  "宰父",
+  "谷梁",
+  "拓跋",
+  "夹谷",
+  "轩辕",
+  "令狐",
+  "段干",
+  "百里",
+  "呼延",
+  "东郭",
+  "南门",
+  "羊舌",
+  "微生",
+  "左丘",
+  "西门",
+  "第五",
+  "淳于",
+  "百里",
+]);
+
+/** 中文虚词、代词与高频界限字：切分中文词边界时遇到这些字就停 */
+const CJK_BOUNDARY_CHARS = new Set(
+  "的了是在和与跟给把被让向对从到去来就都也还又再很太更最不没别要会能可想说看听写做用将同及或但而并却只先刚已正曾那这你我他她它们谁哪什怎吗呢吧啊呀哦嗯请您咱",
+);
+
+/** 中文人名后紧跟的高频双字词前缀（防止“请张伟明天来”把“明”吞进人名） */
+const FOLLOWING_TWO_CHAR_PREFIXES = new Set([
+  "明天",
+  "今天",
+  "昨天",
+  "上午",
+  "下午",
+  "晚上",
+  "早上",
+  "大家",
+  "我们",
+  "你们",
+  "他们",
+  "公司",
+  "这里",
+  "那里",
+  "一下",
+  "一起",
+  "过来",
+  "过去",
+  "知道",
+  "联系",
+  "表示",
+  "觉得",
+  "认为",
+  "已经",
+  "可以",
+  "应该",
+  "需要",
+  "如果",
+  "因为",
+  "所以",
+  "但是",
+  "而且",
+  "或者",
+  "然后",
+  "现在",
+]);
+
+const HAN_CHAR = /^\p{Script=Han}$/u;
+const PUNCT_OR_SPACE = /[\s\p{P}\p{S}]+/gu;
+const TECH_CHAR = /[A-Za-z0-9._+-]/;
+const HAS_ALPHA = /[A-Za-z]/;
+const ONLY_DIGITS_OR_PUNCT = /^[\d\s\p{P}\p{S}]+$/u;
+const CJK_CLOSING_TAG = /<\/(识别原文|用户修改后|原文)>/g;
+
+const stripIgnored = (text) => text.replace(PUNCT_OR_SPACE, "");
+const isAllHan = (text) => {
+  const chars = [...text];
+  return chars.length > 0 && chars.every((c) => HAN_CHAR.test(c));
+};
+
+function normalizeLineEndings(text) {
+  return String(text ?? "").replace(/\r\n?/g, "\n");
+}
+
+/** 轻量编辑距离（按码点），用于判断是否整段重写及计算最小修改区间 */
+function editDistance(a, b) {
+  const x = [...a];
+  const y = [...b];
+  const m = x.length;
+  const n = y.length;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i += 1) {
+    const curr = new Array(n + 1);
+    curr[0] = i;
+    for (let j = 1; j <= n; j += 1) {
+      const cost = x[i - 1] === y[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    prev = curr;
+  }
+  return prev[n];
+}
+
+/** 基于最长公共子序列计算前后文本的局部替换块，返回 { from, to, start, end }[]（下标均按码点算） */
+function diffSpans(before, after) {
+  const a = [...before];
+  const b = [...after];
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+  for (let i = m - 1; i >= 0; i -= 1) {
+    for (let j = n - 1; j >= 0; j -= 1) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const ops = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      ops.push({ equal: true, char: b[j], afterIdx: j });
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      ops.push({ equal: false, del: a[i], ins: "", afterIdx: j });
+      i += 1;
+    } else {
+      ops.push({ equal: false, del: "", ins: b[j], afterIdx: j });
+      j += 1;
+    }
+  }
+  while (i < m) ops.push({ equal: false, del: a[i++], ins: "", afterIdx: j });
+  while (j < n) ops.push({ equal: false, del: "", ins: b[j++], afterIdx: j - 1 });
+
+  const spans = [];
+  let cur = null;
+  for (const op of ops) {
+    if (op.equal) {
+      if (cur) {
+        spans.push(cur);
+        cur = null;
+      }
+      continue;
+    }
+    if (!cur) {
+      cur = {
+        from: op.del,
+        to: op.ins,
+        start: op.afterIdx,
+        end: op.ins ? op.afterIdx + 1 : op.afterIdx,
+      };
+    } else {
+      cur.from += op.del;
+      cur.to += op.ins;
+      if (op.ins) cur.end = op.afterIdx + 1;
+    }
+  }
+  if (cur) spans.push(cur);
+  return spans;
+}
+
+/**
+ * 根据贴字前文本锚点与粘贴文本，定位用户手动编辑后的对应片段。
+ * 遇到无改动、纯粹追加续写、纯粹删减、只改标点空格或整句大幅重写时返回 null。
+ * @param {string} beforeText 粘贴前在粘贴段之前的文字（取尾端作锚点）
+ * @param {string} pastedText 本次粘贴进输入框的原文字
+ * @param {string} currentText 编辑稳定后输入框里的文字（通常为光标前+选区+光标后）
+ * @param {string} [afterText] 粘贴后紧跟在粘贴段之后的锚点文字
+ */
+export function locateEditedSegment(beforeText, pastedText, currentText, afterText = "") {
+  const pasted = normalizeLineEndings(pastedText).trim();
+  const current = normalizeLineEndings(currentText);
+  const before = normalizeLineEndings(beforeText);
+  const after = normalizeLineEndings(afterText);
+
+  if (pasted.length < 2 || pasted.length > MAX_PASTED_LENGTH || current.trim() === "") return null;
+
+  const anchor = before.slice(-40);
+  let regionStart = 0;
+  if (anchor.length > 0) {
+    const pos = current.lastIndexOf(anchor);
+    if (pos !== -1) {
+      regionStart = pos + anchor.length;
+    } else if (anchor.length >= 6) {
+      const sub = anchor.slice(-6);
+      const subPos = current.lastIndexOf(sub);
+      if (subPos !== -1) regionStart = subPos + sub.length;
+      else return null;
+    } else {
+      return null;
+    }
+  }
+
+  let regionEnd = current.length;
+  const tailAnchor = after.slice(0, 40);
+  if (tailAnchor.length >= 2) {
+    const tailPos = current.indexOf(tailAnchor, regionStart);
+    if (tailPos !== -1) regionEnd = tailPos;
+  }
+
+  const editedSegment = current.slice(regionStart, regionEnd).trim();
+  if (editedSegment === "" || editedSegment === pasted) return null;
+  // 纯粹在末尾接着往下打下一句话：并没有改前面贴出来的识别结果
+  if (editedSegment.startsWith(pasted)) return null;
+  // 纯粹删掉一部分字（没有新写任何纠正内容）：可能是口误多说了几个字，不当成新词
+  if (pasted.includes(editedSegment)) return null;
+  // 只改了标点、大小写、空白：按中文和英文区别对待，全标点空白变动不算新词
+  if (stripIgnored(editedSegment) === stripIgnored(pasted)) return null;
+
+  const maxLen = Math.max([...pasted].length, [...editedSegment].length);
+  const ratio = editDistance(pasted, editedSegment) / maxLen;
+  if (ratio > MAX_REWRITE_RATIO) return null;
+
+  const spans = diffSpans(pasted, editedSegment);
+  const meaningful = spans.some((s) => stripIgnored(s.to) !== "" || stripIgnored(s.from) !== "");
+  if (!meaningful) return null;
+
+  return {
+    pastedText: pasted,
+    editedSegment,
+    replacements: spans,
+  };
+}
+
+function validCandidateTerm(raw, pastedText) {
+  const term = normalizeTerm(raw);
+  if (!term) return null;
+  const len = termLength(term);
+  if (len < 2 || len > MAX_LEARNED_LENGTH) return null;
+  if (ONLY_DIGITS_OR_PUNCT.test(term)) return null;
+  if (isAllHan(term) && len < 2) return null;
+  // 必须是改后文本里真实出现的原串，且不能原本就已经一模一样出现在识别结果里
+  if (!raw) return null;
+  if (pastedText.includes(term)) return null;
+  return term;
+}
+
+/** 围绕一个中文改动区间向左右按姓氏/词边界扩展，尽量抽到完整人名或专有名词 */
+function expandCjkTerm(chars, span) {
+  if (span.to === "" || !isAllHan(span.to)) return null;
+  const start = span.start;
+  const end = span.end;
+
+  // 1. 复姓 + 1–2 字名（既覆盖“司马意→司马懿”，也覆盖“欧羊修→欧阳修”）
+  for (const offset of [-2, -1, 0]) {
+    const s = start + offset;
+    if (s < 0 || s + 2 > chars.length) continue;
+    const two = chars[s] + chars[s + 1];
+    if (!COMPOUND_SURNAMES.has(two)) continue;
+    let e = Math.max(end, s + 3);
+    if (
+      e < chars.length &&
+      HAN_CHAR.test(chars[e]) &&
+      !CJK_BOUNDARY_CHARS.has(chars[e]) &&
+      !FOLLOWING_TWO_CHAR_PREFIXES.has(chars[e] + (chars[e + 1] ?? ""))
+    ) {
+      if (end > s + 3) e = end;
+    }
+    if (s <= start && e >= end && e - s >= 3 && e - s <= 4) {
+      return chars.slice(s, e).join("");
+    }
+  }
+
+  // 2. 单姓 + 1–2 字名（覆盖“章伟→张伟”、“张唯→张伟”、“李晓龙”这类修改）
+  for (const offset of [-2, -1, 0]) {
+    const s = start + offset;
+    if (s < 0 || s >= chars.length) continue;
+    if (!COMMON_SURNAMES.has(chars[s])) continue;
+    // 修改发生在姓之后第 1–2 个字，或直接替换了姓氏本身
+    const afterStart = s + 1;
+    if (afterStart >= chars.length || !HAN_CHAR.test(chars[afterStart])) continue;
+    if (CJK_BOUNDARY_CHARS.has(chars[afterStart])) continue;
+    if (end - s > 4) continue;
+    let e = Math.max(end, s + 2);
+    // 如果是 3 字名（改了最后一个字，或中间字后仍有单字且不构成常见后续双字词），适度保留 3 字名
+    if (
+      e < chars.length &&
+      e - s === 2 &&
+      end <= s + 2 &&
+      offset === -1 &&
+      !CJK_BOUNDARY_CHARS.has(chars[e]) &&
+      !FOLLOWING_TWO_CHAR_PREFIXES.has(chars[e] + (chars[e + 1] ?? "")) &&
+      HAN_CHAR.test(chars[e]) &&
+      HAN_CHAR.test(chars[s + 1]) &&
+      // 只有下一字后面紧跟虚词/标点/结尾时，才当成三字人名，避免“请张伟来”把动词“来”吞进来
+      (e + 1 >= chars.length || !HAN_CHAR.test(chars[e + 1]) || CJK_BOUNDARY_CHARS.has(chars[e + 1]))
+    ) {
+      e += 1;
+    }
+    if (s <= start && e >= end && e - s >= 2 && e - s <= 3) {
+      return chars.slice(s, e).join("");
+    }
+  }
+
+  // 3. 一般中文专有词：沿非虚词非标点边界向两侧扩展（最多 8 字）
+  let left = start;
+  let right = end;
+  while (left > 0 && HAN_CHAR.test(chars[left - 1]) && !CJK_BOUNDARY_CHARS.has(chars[left - 1]) && right - left < 8) {
+    left -= 1;
+  }
+  while (
+    right < chars.length &&
+    HAN_CHAR.test(chars[right]) &&
+    !CJK_BOUNDARY_CHARS.has(chars[right]) &&
+    right - left < 8
+  ) {
+    right += 1;
+  }
+  const candidate = chars.slice(left, right).join("");
+  return [...candidate].length >= 2 ? candidate : null;
+}
+
+/**
+ * 纯本地启发式抽取（用于离线隐私模式，以及在线模型失败/超时时的兜底）。
+ * @param {string} pastedText
+ * @param {string} editedSegment
+ * @returns {string[]}
+ */
+export function extractTermsLocal(pastedText, editedSegment) {
+  const pasted = normalizeLineEndings(pastedText).trim();
+  const edited = normalizeLineEndings(editedSegment).trim();
+  if (!pasted || !edited || pasted === edited) return [];
+
+  const spans = diffSpans(pasted, edited);
+  const chars = [...edited];
+  const found = [];
+  const seen = new Set();
+
+  const pushTerm = (candidate) => {
+    const clean = validCandidateTerm(candidate, pasted);
+    if (!clean || !edited.includes(clean)) return;
+    const key = termKey(clean);
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push(clean);
+  };
+
+  for (const span of spans) {
+    if (!span.to || stripIgnored(span.to) === "") continue;
+
+    // 检查是不是落在了英文/数字/技术词上（含混排替换如“瑞艾克特→React”“Speakmore→SpeakMore”）
+    const touchesTech =
+      [...span.to].some((c) => TECH_CHAR.test(c)) ||
+      (span.start > 0 && TECH_CHAR.test(chars[span.start - 1])) ||
+      (span.end < chars.length && TECH_CHAR.test(chars[span.end]));
+
+    if (touchesTech) {
+      let left = span.start;
+      let right = span.end;
+      while (left > 0 && TECH_CHAR.test(chars[left - 1])) left -= 1;
+      while (right < chars.length && TECH_CHAR.test(chars[right])) right += 1;
+      const token = chars.slice(left, right).join("");
+      if (HAS_ALPHA.test(token)) {
+        pushTerm(token);
+        if (found.length >= MAX_LEARNED_TERMS) break;
+        continue;
+      }
+    }
+
+    if ([...span.to].some((c) => HAN_CHAR.test(c))) {
+      const term = expandCjkTerm(chars, span);
+      if (term) pushTerm(term);
+    }
+
+    if (found.length >= MAX_LEARNED_TERMS) break;
+  }
+
+  return found;
+}
+
+export const LEARN_SYSTEM_PROMPT = `你是语音输入法词典学习助手。用户在粘贴语音识别结果后手动修正了几处错误，你要对比“识别原文”和“用户修改后”，挑出值得放进个人词典的专有名词、人名、公司/产品名、行业术语或固定写法。
+
+规则：
+1. 只提取“识别原文”写错或遗漏、“用户修改后”完整出现的词条。
+2. 中文人名必须连姓带名完整提取（例如“章伟→张伟”要提取“张伟”，“司马意→司马懿”要提取“司马懿”），绝不要只输出单字“张”或“懿”。
+3. 英文词、品牌名、代码/框架名保留正确大小写（如 GitHub、TypeScript、SpeakMore）。
+4. 只改了标点、语气词、语法、删减或末尾接着新打的普通句子，不要提取，返回空数组 []。
+5. 只输出一个 JSON 字符串数组（如 ["张伟", "DeepSeek"]），不要任何解释、前后缀或 Markdown 标题。`;
+
+export function learnUserInput({ pastedText, editedSegment }) {
+  const safePasted = normalizeLineEndings(pastedText).replace(CJK_CLOSING_TAG, "<\\/$1>");
+  const safeEdited = normalizeLineEndings(editedSegment).replace(CJK_CLOSING_TAG, "<\\/$1>");
+  return `<识别原文>\n${safePasted}\n</识别原文>\n<用户修改后>\n${safeEdited}\n</用户修改后>\n\n按规则输出 JSON 字符串数组：`;
+}
+
+/**
+ * 解析并严格校验大模型返回的新词：必须原样出现在改后片段、不在原文中、不是单字汉字、不与已有词典重复。
+ * @param {string} rawOutput
+ * @param {{ pastedText: string, editedSegment: string, existingTerms?: readonly string[] }} context
+ * @returns {string[]}
+ */
+export function parseLearnedTerms(rawOutput, { pastedText, editedSegment, existingTerms = [] }) {
+  const text = String(rawOutput ?? "").trim();
+  if (!text) return [];
+  const unfenced = text
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/```$/i, "")
+    .trim();
+  const start = unfenced.indexOf("[");
+  const end = unfenced.lastIndexOf("]");
+  if (start === -1 || end <= start) return [];
+
+  let parsed;
+  try {
+    parsed = JSON.parse(unfenced.slice(start, end + 1));
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+
+  const pasted = normalizeLineEndings(pastedText);
+  const edited = normalizeLineEndings(editedSegment);
+  const existingKeys = new Set(existingTerms.map((t) => termKey(normalizeTerm(t))));
+  const results = [];
+  const seen = new Set();
+
+  for (const item of parsed) {
+    if (typeof item !== "string") continue;
+    const clean = validCandidateTerm(item, pasted);
+    if (!clean || !edited.includes(clean)) continue;
+    const key = termKey(clean);
+    if (existingKeys.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    results.push(clean);
+    if (results.length >= MAX_LEARNED_TERMS) break;
+  }
+
+  return results;
+}

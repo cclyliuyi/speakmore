@@ -72,6 +72,7 @@ import { MAX_TERM_LENGTH, MAX_TERMS } from "../vocabulary/terms.mjs";
 import { appMenuTemplate } from "./app-menu.mjs";
 import { createDelivery } from "./delivery.mjs";
 import { createDockIcon } from "./dock-icon.mjs";
+import { createEditTracker } from "./edit-tracker.mjs";
 import { chooseHome, needsHomeChoice } from "./first-run.mjs";
 import { helperPaths, startHelper } from "./helper.mjs";
 import { EXPORTS } from "./history-export.mjs";
@@ -945,7 +946,10 @@ async function main() {
     // 划词翻译：按下就取选区、弹卡片（lookup/controller.mjs）
     lookup: ({ event, fields }) => {
       log.info("key_event", fields);
-      if (event.event === "binding" && event.down) lookup.press();
+      if (event.event === "binding" && event.down) {
+        editTracker.cancel("lookup");
+        lookup.press();
+      }
     },
   };
 
@@ -968,6 +972,7 @@ async function main() {
   /** 录音会话的动作（语音输入、语音翻译）：交给悬浮条开始、结束、升级 */
   function onSessionKey({ event, action, fields, input }) {
     log.info("key_event", fields);
+    if (event.event === "binding" && event.down) editTracker.cancel("new_dictation");
     const blocker = summarizeSetup(currentSetup()).blocker ?? featureProblem(action);
     // 升级到另一个说话的功能（按着右⌥又按了空格）：带上是哪个，悬浮条把这一次直接换过去。
     // 升级到的做不了（离线方式下的语音翻译）就不带：这一次作废，紧跟着它自己的按下会说为什么
@@ -1129,15 +1134,58 @@ async function main() {
     });
   }
 
+  function isContextAware() {
+    const mode = service ? service.route.mode : ROUTE.mode;
+    if (mode === "private") return false;
+    return resolveSettings({ file: PATHS.settingsFile, env: process.env }).contextAware?.value !== "off";
+  }
+  const currentContextAwareSetting = () =>
+    resolveSettings({ file: PATHS.settingsFile, env: process.env }).contextAware.value === "on";
+  const currentAutoLearnSetting = () =>
+    resolveSettings({ file: PATHS.settingsFile, env: process.env }).autoLearn.value === "on";
+
+  const editTracker = createEditTracker({
+    readContext: () =>
+      helperState === "running" ? helper.context({ before: 2000, after: 400, timeoutMs: 600 }) : null,
+    isEnabled: () => !e2e && helperState === "running" && currentAutoLearnSetting(),
+    currentRoute: () => service?.route ?? ROUTE,
+    keyOf: (id) => keys.keyOf(id),
+    vocabulary,
+    onCall: (call) => {
+      history.addCall(call);
+      historyChanged();
+    },
+    onLearned: () => {
+      hubWindow?.webContents.send("vocabulary:changed");
+    },
+    log,
+  });
+
   handle("config:get", () => ({ serverUrl, hotkeys: hotkeys.chords, barControls, barHint: currentBarHint() }));
   // 悬浮条每次开口时现读的设置：设置页、命令行、手改文件改了，下一次说话就按新的
-  handle("bar:session-config", () => ({ translateTo: currentTranslateTo(), outputScript: currentOutputScript() }));
+  handle("bar:session-config", () => ({
+    translateTo: currentTranslateTo(),
+    outputScript: currentOutputScript(),
+    contextAware: isContextAware(),
+  }));
+  handle("bar:context", async () => {
+    if (!isContextAware() || helperState !== "running") return null;
+    try {
+      return await helper.context({ timeoutMs: 700 });
+    } catch (error) {
+      log.warn("bar_context_failed", { error: String(error?.message ?? error) });
+      return null;
+    }
+  });
   handle("dictation:deliver", async (_event, payload) => {
     const result = await delivery.completed(payload);
     // 只记长度：成品是用户说的话，不进日志
     log.info("delivered", { audio_id: payload.audioId, text_length: payload.text.length, notice: result.notice });
     historyChanged();
     e2e?.onFinished({ delivered: payload.text, notice: result.notice });
+    if (payload.kind === "dictate" && result.notice === null) {
+      editTracker.track({ audioId: payload.audioId, text: payload.text });
+    }
     return result;
   });
   handle("dictation:failed", (_event, payload) => {
@@ -1317,6 +1365,8 @@ async function main() {
       barHint: currentBarHint(),
       // 录音时在悬浮条上预览暂定文字：只有本机识别有，云端没有
       livePreview: currentLivePreview(),
+      contextAware: currentContextAwareSetting(),
+      autoLearn: currentAutoLearnSetting(),
       // 程序坞里显示不显示：只有 Mac 有程序坞，别处这一行不显示
       dockIcon: { supported: Boolean(app.dock), shown: currentDockIcon() },
       // 语音翻译译成哪几种（第一种是默认）、能选哪些、最多几种
@@ -1615,6 +1665,25 @@ async function main() {
     service?.setLivePreview(value);
     setupChanged();
     const variable = overridingEnv("livePreview", process.env);
+    return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
+  });
+  // 设置 › 通用：开口时感知光标周围上下文
+  handle("setup:set-context-aware", (_event, wanted) => {
+    saveSetting(PATHS.settingsFile, "contextAware", wanted ? "on" : "off");
+    const value = currentContextAwareSetting();
+    log.info("context_aware_changed", { contextAware: value });
+    setupChanged();
+    const variable = overridingEnv("contextAware", process.env);
+    return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
+  });
+  // 设置 › 通用：贴字后自动记忆改错新词入词典
+  handle("setup:set-auto-learn", (_event, wanted) => {
+    saveSetting(PATHS.settingsFile, "autoLearn", wanted ? "on" : "off");
+    const value = currentAutoLearnSetting();
+    if (!value) editTracker.cancel("disabled");
+    log.info("auto_learn_changed", { autoLearn: value });
+    setupChanged();
+    const variable = overridingEnv("autoLearn", process.env);
     return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
   });
   // 设置 › 通用：程序坞里显示不显示，当场换
@@ -1937,6 +2006,7 @@ async function main() {
     if (!additionalData?.byCli) showMain();
   });
   app.on("before-quit", () => {
+    editTracker.cancel("quit");
     rmSync(PATHS.pidFile, { force: true });
     // 先让小帮手的事件作废：它接下来的退出是我们自己关的，不该再报"按键监听停了"
     helperGeneration++;

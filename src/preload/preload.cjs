@@ -29,8 +29,9 @@ contextBridge.exposeInMainWorld("speakmore", {
   onBarControls: (callback) => ipcRenderer.on("bar:controls", (_event, enabled) => callback(enabled)),
   setBarVisible: (visible) => ipcRenderer.send("bar:set-visible", visible),
   captureBarInput: (regions) => ipcRenderer.send("bar:capture", regions),
-  // 每次开口时现读的设置（语音翻译译成哪几种）
+  // 每次开口时现读的设置（语音翻译译成哪几种、要不要读光标上下文）
   sessionConfig: () => ipcRenderer.invoke("bar:session-config"),
+  readContext: () => ipcRenderer.invoke("bar:context"),
   deliver: (payload) => ipcRenderer.invoke("dictation:deliver", payload),
   reportFailure: (payload) => ipcRenderer.invoke("dictation:failed", payload),
 
@@ -73,6 +74,7 @@ contextBridge.exposeInMainWorld("speakmore", {
 
   // 主窗口：词典（只存在本机）。改完由页面自己重读
   getVocabulary: () => ipcRenderer.invoke("vocabulary:get"),
+  onVocabularyChanged: (callback) => ipcRenderer.on("vocabulary:changed", () => callback()),
   addTerm: (term) => ipcRenderer.invoke("vocabulary:add", term),
   updateTerm: (previous, term) => ipcRenderer.invoke("vocabulary:update", previous, term),
   removeTerms: (terms) => ipcRenderer.invoke("vocabulary:remove", terms),
@@ -99,6 +101,10 @@ contextBridge.exposeInMainWorld("speakmore", {
   setLocalModelMemory: (id) => ipcRenderer.invoke("setup:set-local-model-memory", id),
   // 录音时在悬浮条上预览暂定文字：开 / 关
   setLivePreview: (on) => ipcRenderer.invoke("setup:set-live-preview", on),
+  // 开口时感知焦点输入框周围上下文与当前窗口：开 / 关
+  setContextAware: (on) => ipcRenderer.invoke("setup:set-context-aware", on),
+  // 贴字后自动记录手动改错的新词到词典：开 / 关
+  setAutoLearn: (on) => ipcRenderer.invoke("setup:set-auto-learn", on),
   // Mac 的程序坞里显示不显示：开 / 关
   setDockIcon: (on) => ipcRenderer.invoke("setup:set-dock-icon", on),
   // 本机模型：用户点了才下载；取消、删除（正在用的删不了）

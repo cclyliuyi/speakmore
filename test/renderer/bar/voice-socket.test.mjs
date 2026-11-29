@@ -219,3 +219,16 @@ test("暂定文字只认这一次录音的，空的不要；收起来以后再�
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.deepEqual(seen, ["第一次", "第二次"]);
 });
+
+test("sendContext：把光标上下文通过 replace_audio_context 发给服务端", async () => {
+  const seen = [];
+  const socket = await start(async (_audio, { context }) => {
+    seen.push(context);
+    return "好的";
+  });
+  await socket.begin("c1");
+  socket.sendContext({ app: "WeChat.exe", title: "工作群", before: "收到请回复" });
+  socket.sendChunk(webm("one"));
+  assert.deepEqual(await socket.finish({ durationSeconds: 2 }), { text: "好的", source: null });
+  assert.deepEqual(seen, [{ app: "WeChat.exe", title: "工作群", before: "收到请回复" }]);
+});

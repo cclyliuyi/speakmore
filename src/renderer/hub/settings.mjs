@@ -169,6 +169,8 @@ export function createSettings({ refresh }) {
     $("dock-icon-row").hidden = !setup.dockIcon.supported;
     // 录音时在悬浮条上预览暂定文字：只有本机识别能做
     $("live-preview").checked = setup.livePreview;
+    $("context-aware").checked = setup.contextAware !== false;
+    $("auto-learn").checked = setup.autoLearn !== false;
   }
 
   // ---------- 快捷键：每个动作的组合、悬浮条上的按键提示 ----------
@@ -267,6 +269,30 @@ export function createSettings({ refresh }) {
       showNote("live-preview-note", result.note ?? null);
     } catch (error) {
       showNote("general-problem", t("preferences.livePreviewFailed", { reason: describeError(error) }), "problem");
+    }
+    await refresh();
+  });
+
+  $("context-aware").addEventListener("change", async (event) => {
+    showNote("general-problem", null);
+    showNote("context-aware-note", null);
+    try {
+      const result = await window.speakmore.setContextAware(event.target.checked);
+      showNote("context-aware-note", result.note ?? null);
+    } catch (error) {
+      showNote("general-problem", t("preferences.contextAwareFailed", { reason: describeError(error) }), "problem");
+    }
+    await refresh();
+  });
+
+  $("auto-learn").addEventListener("change", async (event) => {
+    showNote("general-problem", null);
+    showNote("auto-learn-note", null);
+    try {
+      const result = await window.speakmore.setAutoLearn(event.target.checked);
+      showNote("auto-learn-note", result.note ?? null);
+    } catch (error) {
+      showNote("general-problem", t("preferences.autoLearnFailed", { reason: describeError(error) }), "problem");
     }
     await refresh();
   });

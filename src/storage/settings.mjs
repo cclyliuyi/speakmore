@@ -295,6 +295,10 @@ export const SETTINGS = {
   },
   // 录音时在悬浮条上显示暂定的听写文字（服务端每来一块跑一次本机转写）。只有本机识别能预览，云端没有
   livePreview: shownSetting("SPEAKMORE_LIVE_PREVIEW"),
+  // 开口时读取焦点输入框上下文与前台窗口标题：帮助模型准确分辨人名、专业术语和语气（数据隐私模式下不读取）
+  contextAware: shownSetting("SPEAKMORE_CONTEXT_AWARE"),
+  // 贴字后短时跟踪用户手动修正（人名/专有词改写），自动记入本机词典（默认开启）
+  autoLearn: shownSetting("SPEAKMORE_AUTO_LEARN"),
   // Mac 的程序坞里显示不显示：显示时和别的应用一样，有启动动画、运行中的小点，⌘Tab 切得过去；关掉就只待在菜单栏。
   // 别的系统没有程序坞，这项不起作用
   dockIcon: shownSetting("SPEAKMORE_DOCK_ICON"),

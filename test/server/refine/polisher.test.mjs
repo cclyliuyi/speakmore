@@ -211,3 +211,28 @@ test("createChatPolisher：自定义的用设置里的地址，报错时称呼�
     /地址/.test(zh.text(e.problem)),
   );
 });
+
+test("polish 带上下文时只拼进 user 消息，不动 system prompt", async () => {
+  const requests = [];
+  const client = {
+    async ping() {},
+    async complete(request) {
+      requests.push(request);
+      return { text: "张伟确认方案", problem: null, usage: USAGE };
+    },
+  };
+  const polisher = createPolisher({
+    endpoint: { id: "deepseek", name: "DeepSeek" },
+    client,
+    log: quiet,
+  });
+  const result = await polisher.polish("章伟确认方案", {
+    task: DICTATION,
+    context: { app: "WeChat.exe", title: "张伟", before: "下午和" },
+  });
+  assert.equal(result.text, "张伟确认方案");
+  assert.equal(requests[0].system, POLISH_PROMPT);
+  assert.match(requests[0].user, /<上下文>/);
+  assert.match(requests[0].user, /窗口：张伟/);
+  assert.match(requests[0].user, /<原文>\n章伟确认方案\n<\/原文>/);
+});

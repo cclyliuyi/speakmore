@@ -140,6 +140,9 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
         settle(current, message.parameters);
         break;
       }
+      case ClientType.CONTEXT:
+        requireSession(message.audioId).context = message.context;
+        break;
       case ClientType.CHUNK_INFO:
         requireSession(message.audioId).announceChunk(message);
         break;
@@ -273,8 +276,9 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
         signal: abort.signal,
         audioId: finished.audioId,
         vocabulary,
+        context: finished.context,
       });
-      // 日志只记长度：成品是用户说的话，不该留在日志里
+      // 日志只记长度：成品是用户说的话，不该留在日志里；上下文也只记有没有，不留原文字
       log.info("refined", {
         ...context,
         refine_ms: Math.round(performance.now() - startedAt),
@@ -282,6 +286,7 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
         ...(result.source === null ? {} : { source_length: result.source.length }),
         // 词典里有几个词（每一跳送了几个记在各跳的 vocabulary_fitted）
         vocabulary_terms: vocabulary.length,
+        has_context: finished.context !== null,
       });
       // 后五项在普通听写里实测都是 null，照原样带上，客户端按同一套字段解析。
       // source_text 是我们加的：翻译时他说的那段话（存进历史），语音输入是 null

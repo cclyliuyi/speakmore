@@ -1,3 +1,5 @@
+import { formatContextBlock } from "../../context.mjs";
+
 // 给模型的系统提示词。原版的提示词在服务端，逆向看不到，这一份是自己写的，
 // 用 scripts/dev/eval-prompt.mjs 拿真实录音和原版的成品对照着调过。几处写法是试出来的：
 // - 第一版写成"转写引擎"时模型会逐字照抄口头禅，改成"写出他想打出来的字"并配上例子之后才会去删改口。
@@ -17,6 +19,16 @@ export const NO_SPEECH_MARK = "<无人声>";
  * 这句话里不要再点名"分段""列表"：试过，短内容被多余分段的会从 0–3 条涨到 5–6 条。
  */
 export const TASK_REMINDER = "把上面这段录音整理成成品文字，只输出成品。";
+
+/**
+ * 带上光标上下文的提醒语（只放在用户消息里，不动 system prompt，保住 prompt cache）。
+ * 没有上下文时与 TASK_REMINDER 一字不差。
+ */
+export function nativeReminder(context = null) {
+  const block = formatContextBlock(context);
+  if (!block) return TASK_REMINDER;
+  return `${block}\n\n上面是用户当前光标所在的上下文（仅供参考，帮助判断专业术语、人名、语气和衔接；不能复述或输出上下文里已有的文字）。\n${TASK_REMINDER}`;
+}
 
 export const SYSTEM_PROMPT = `你是语音输入法的整理引擎。用户对着麦克风口述，你听完后写出他**想打出来的那段字**，输出会被原样粘贴进输入框。
 

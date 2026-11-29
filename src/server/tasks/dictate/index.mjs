@@ -1,7 +1,7 @@
 import { Converter } from "opencc-js/cn2t";
 import { textFromModelOutput } from "./output.mjs";
 import { polishInput, polishPromptWith } from "./polish-prompt.mjs";
-import { nativePromptWith, TASK_REMINDER } from "./prompt.mjs";
+import { nativePromptWith, nativeReminder, TASK_REMINDER } from "./prompt.mjs";
 
 // 语音输入：他说什么，就写成他想打出来的那段字（删口头禅、改口，分段分点）。
 // 三种识别方式都能做，各步用的提示词和收尾都在这个目录里，别的任务不引用这里的东西。
@@ -13,6 +13,7 @@ const done = (text) => ({ text, source: null });
 const NATIVE = Object.freeze({
   system: (terms) => nativePromptWith(terms),
   reminder: TASK_REMINDER,
+  reminderWithContext: nativeReminder,
   finish: (output) => done(textFromModelOutput(output)),
 });
 

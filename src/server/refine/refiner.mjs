@@ -89,12 +89,16 @@ export function createRefiner({
     },
 
     /**
-     * @param {{ task: object, mimeType: string, signal?: AbortSignal, audioId?: string, vocabulary?: readonly string[] }} options
-     *   task：这一次的任务；audioId：这是哪一次听写，记账时用；vocabulary：用户词典，按先后（写进系统提示词）
+     * @param {{ task: object, mimeType: string, signal?: AbortSignal, audioId?: string, vocabulary?: readonly string[], context?: object | null }} options
+     *   task：这一次的任务；audioId：这是哪一次听写，记账时用；vocabulary：用户词典，按先后（写进系统提示词）；
+     *   context：光标上下文（只拼进用户消息，不动 systemPrompt，保住提示词缓存）
      * @returns {Promise<{ text: string, source: string | null }>} 任务收好的成品；没有人声时 text 是空字符串
      */
-    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [] }) {
+    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [], context = null }) {
       const systemPrompt = promptFor(task, vocabulary);
+      const reminder = task.native.reminderWithContext
+        ? task.native.reminderWithContext(context)
+        : task.native.reminder;
       if (vocabulary.length > 0) {
         const sent = fitTerms(vocabulary, PROMPT_VOCABULARY).length;
         log.info("vocabulary_fitted", { audio_id: audioId, hop: "native", sent, of: vocabulary.length });
@@ -109,7 +113,7 @@ export function createRefiner({
             client.generate({
               ...input,
               systemPrompt,
-              reminder: task.native.reminder,
+              reminder,
               signal: withTimeout(signal),
             }),
           );

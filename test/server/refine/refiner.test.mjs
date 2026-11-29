@@ -413,3 +413,19 @@ test("prepare：建不好只记一条警告，不往外抛，也不带出 key", 
   assert.equal(failed.level, "warn");
   assert.doesNotMatch(JSON.stringify(failed), /sk-secret/);
 });
+
+test("带上光标上下文时只进 reminder，不动 systemPrompt（保住提示词缓存）", async () => {
+  const client = fakeClient(["请张伟先看一下这个 PR。"]);
+  const { refiner } = refinerWith(client, { audioTypes: ["audio/webm"] });
+  const result = await refiner.refine(Buffer.from("rec"), {
+    task: DICTATION,
+    mimeType: "audio/webm",
+    context: { app: "Code.exe", title: "PR #12", before: "麻烦" },
+  });
+  assert.equal(result.text, "请张伟先看一下这个 PR");
+  const [request] = client.calls;
+  assert.equal(request.systemPrompt, SYSTEM_PROMPT);
+  assert.match(request.reminder, /<上下文>/);
+  assert.match(request.reminder, /窗口：PR #12/);
+  assert.ok(request.reminder.endsWith(TASK_REMINDER));
+});

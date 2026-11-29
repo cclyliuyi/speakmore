@@ -95,3 +95,35 @@ test("不是 JSON、不是对象、类型不认识，分别报不同的错", () 
   // 对象原型上的属性名不能被当成消息类型
   rejects(JSON.stringify({ type: "constructor", audio_id: "abc" }), "unknown_type");
 });
+
+test("replace_audio_context：规范化上下文，空值或无效字段压成 null", () => {
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({
+        type: "replace_audio_context",
+        audio_id: "abc",
+        audio_context: { app: "Code.exe", title: "main.mjs", before: "const x = ", selected: "", after: ";" },
+      }),
+    ),
+    {
+      type: "replace_audio_context",
+      audioId: "abc",
+      context: { app: "Code.exe", title: "main.mjs", before: "const x = ", after: ";" },
+    },
+  );
+  assert.deepEqual(
+    parseClientMessage(
+      JSON.stringify({ type: "replace_audio_context", audio_id: "abc", audio_context: { before: "   " } }),
+    ),
+    {
+      type: "replace_audio_context",
+      audioId: "abc",
+      context: { before: "   " },
+    },
+  );
+  assert.deepEqual(parseClientMessage(JSON.stringify({ type: "replace_audio_context", audio_id: "abc" })), {
+    type: "replace_audio_context",
+    audioId: "abc",
+    context: null,
+  });
+});

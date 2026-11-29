@@ -85,11 +85,11 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
     },
 
     /**
-     * @param {{ task: object, mimeType: string, signal?: AbortSignal, audioId?: string, vocabulary?: readonly string[] }} options
+     * @param {{ task: object, mimeType: string, signal?: AbortSignal, audioId?: string, vocabulary?: readonly string[], context?: object | null }} options
      *   task：这一次的任务（../tasks 的 bind 回的）
      * @returns {Promise<{ text: string, source: string | null }>} 任务收好的成品
      */
-    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [] }) {
+    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [], context = null }) {
       const startedAt = performance.now();
       let samples;
       try {
@@ -124,7 +124,13 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
       }
       // 转写的这段时间里用户已经断开了：润色要花钱，不必再发
       signal?.throwIfAborted();
-      const refined = await polisher.polish(transcript, { task, signal, audioId, vocabulary });
+      const refined = await polisher.polish(transcript, {
+        task,
+        signal,
+        audioId,
+        vocabulary,
+        ...(context === null ? {} : { context }),
+      });
       // 只记长度和耗时：原文和成品都是用户说的话
       log.info("local_refined", {
         audio_id: audioId,

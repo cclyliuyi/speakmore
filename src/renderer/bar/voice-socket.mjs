@@ -83,6 +83,18 @@ export class VoiceSocket {
   }
 
   /**
+   * 补送这一次录音的光标与窗口上下文（replace_audio_context）。只在还在录且没失败时发，不阻断录音。
+   * @param {object | null} context
+   */
+  sendContext(context) {
+    const current = this.#current;
+    if (!current || current.failure || !context || this.#socket?.readyState !== WebSocket.OPEN) return;
+    this.#socket.send(
+      JSON.stringify({ type: "replace_audio_context", audio_id: current.audioId, audio_context: context }),
+    );
+  }
+
+  /**
    * 发一块音频。录音器每 3 秒吐一块，这里排队按序发：
    * 取字节数是异步的，不排队的话后一块可能抢到前一块前面。
    * @param {Blob} blob

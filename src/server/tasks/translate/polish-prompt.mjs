@@ -1,3 +1,4 @@
+import { formatContextBlock } from "../../context.mjs";
 import { NO_SPEECH_MARK, OUTPUT_FORMAT, TRANSLATION_RULES, vocabularyNote } from "./prompt.mjs";
 
 // 语音翻译在混合方式里整理那一步的提示词：转出来的文字 → 原文和译文。规矩和直出（prompt.mjs）一样，
@@ -33,5 +34,11 @@ ${OUTPUT_FORMAT}
  * 发给模型的那条用户消息：识别结果放在标签里，后面再说一遍要做什么
  * @param {{ prompt: string }} language
  */
-export const polishTranslateInput = (language) => (transcript) =>
-  `${OPEN}\n${transcript}\n${CLOSE}\n\n把上面${OPEN}里的内容整理成原文，再译成${language.prompt}，按格式输出。`;
+export const polishTranslateInput =
+  (language) =>
+  (transcript, context = null) => {
+    const base = `${OPEN}\n${transcript}\n${CLOSE}\n\n把上面${OPEN}里的内容整理成原文，再译成${language.prompt}，按格式输出。`;
+    const block = formatContextBlock(context);
+    if (!block) return base;
+    return `${block}\n\n上面是用户当前光标所在的上下文（仅供参考，帮助按语境纠正同音词、人名和术语，不能输出上下文里原本的文字）。\n\n${base}`;
+  };

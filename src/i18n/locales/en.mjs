@@ -263,6 +263,10 @@ export default {
         "Whether dictated Chinese comes out simplified or traditional: English, numbers, and Cantonese-only characters stay as they are",
       livePreview:
         "Whether the voice bar shows provisional text while you speak, updated every few seconds: only on-device recognition has this, and the finished result still comes out the usual way",
+      contextAware:
+        "Whether SpeakMore reads text around your cursor and the active window title when dictation starts to improve names and technical terms (disabled in offline privacy mode)",
+      autoLearn:
+        "Whether SpeakMore watches briefly after pasting and automatically adds corrected names or technical terms to your local dictionary",
       dockIcon: "Whether SpeakMore shows in the Mac Dock: on to show, off to stay in the menu bar only",
       lookup: {
         to: "What selection translation translates into: one language; the card can switch to another for one go",
@@ -981,6 +985,10 @@ export default {
     outputScript: "Output script",
     livePreview: "Preview words on the voice bar while speaking",
     livePreviewFailed: "Preview setting not changed: {reason}",
+    contextAware: "Read text around cursor for context",
+    contextAwareFailed: "Context awareness setting not changed: {reason}",
+    autoLearn: "Auto-learn edits into dictionary",
+    autoLearnFailed: "Auto-learn setting not changed: {reason}",
     openAtLogin: "Launch at login",
     dockIcon: "Show in Dock",
     dockIconFailed: "Dock setting not changed: {reason}",

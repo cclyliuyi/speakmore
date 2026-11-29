@@ -14,6 +14,7 @@ const MAX_MODE_LENGTH = 64;
 export const ClientType = Object.freeze({
   START: "start_audio",
   MODE_CONFIG: "set_mode_config",
+  CONTEXT: "replace_audio_context",
   CHUNK_INFO: "set_audio_chunk_info",
   END: "end_audio",
 });
@@ -30,6 +31,8 @@ export const ServerType = Object.freeze({
 });
 
 /** 客户端发来的东西不合协议。code 给程序判断，detail 给人看 */
+import { normalizeContext } from "../context.mjs";
+
 export class ProtocolError extends Error {
   constructor(code, detail) {
     super(`${code}: ${detail}`);
@@ -92,6 +95,14 @@ const PARSERS = new Map([
       audioId: audioIdOf(message),
       mode: modeOf(message, { required: true }),
       parameters: parametersOf(message),
+    }),
+  ],
+  [
+    ClientType.CONTEXT,
+    (message) => ({
+      type: ClientType.CONTEXT,
+      audioId: audioIdOf(message),
+      context: normalizeContext(message.audio_context),
     }),
   ],
   [

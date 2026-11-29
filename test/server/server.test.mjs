@@ -653,3 +653,26 @@ test("暂定文字按这一次的字形来：要繁体时回来的也是繁体�
   const completed = await until(client, "audio_processing_completed");
   assert.equal(completed.V.refined_text, "設置");
 });
+
+test("replace_audio_context：录音过程中送来的上下文会一并交给 refiner", async () => {
+  const seen = [];
+  const port = await start({
+    async refine(_audio, { context }) {
+      seen.push(context);
+      return done("成品");
+    },
+  });
+  const client = await connect(port);
+  client.sendJson({ type: "start_audio", audio_id: "ctx1", mode: "voice_transcript" });
+  await client.next();
+  client.sendJson({
+    type: "replace_audio_context",
+    audio_id: "ctx1",
+    audio_context: { app: "Code.exe", title: "app.mjs", before: "function test() {" },
+  });
+  await sendChunk(client, "ctx1", 1, ogg("one"));
+  client.sendJson({ type: "end_audio", audio_id: "ctx1", total_duration: 3 });
+  await client.next();
+  await client.next();
+  assert.deepEqual(seen, [{ app: "Code.exe", title: "app.mjs", before: "function test() {" }]);
+});

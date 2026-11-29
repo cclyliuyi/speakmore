@@ -17,6 +17,9 @@ export class RecordingSession {
   /** @type {object | null} */
   task = null;
 
+  /** 光标与窗口上下文（replace_audio_context），没有时是 null */
+  context = null;
+
   /** 录音时的预览（server.mjs）：用的词典一次录音读一次；失败了只记第一条警告 */
   previewVocabulary = null;
   previewFailed = false;

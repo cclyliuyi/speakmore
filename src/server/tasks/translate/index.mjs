@@ -1,7 +1,7 @@
 import { findLanguage, LANGUAGES } from "../../../languages.mjs";
 import { translationFromModelOutput } from "./output.mjs";
 import { polishTranslateInput, polishTranslatePrompt } from "./polish-prompt.mjs";
-import { nativeTranslatePrompt, nativeTranslateReminder } from "./prompt.mjs";
+import { nativeTranslatePrompt, nativeTranslateReminder, nativeTranslateReminderWithContext } from "./prompt.mjs";
 
 // 语音翻译：他说完，把他的话译成目标语言贴出去，原文存进历史。
 // 直出时让听音频的模型直接出目标语言；混合时整理那一步换成翻译的提示词；离线没有能翻译的模型，做不了（steps 里没有）。
@@ -44,6 +44,7 @@ export const translate = Object.freeze({
       native: Object.freeze({
         system: (terms) => nativeTranslatePrompt(language, terms),
         reminder: nativeTranslateReminder(language),
+        reminderWithContext: (context) => nativeTranslateReminderWithContext(language, context),
         finish: (output) => translationFromModelOutput(output, language),
       }),
       polish: Object.freeze({

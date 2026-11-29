@@ -1,3 +1,5 @@
+import { formatContextBlock } from "../../context.mjs";
+
 // 语音翻译交给听音频的模型时（直出）的系统提示词。
 // 两条是他定的：目标语言注入在提示词最上面（设置、悬浮条上换了语言，下一次说话就按新的拼）；
 // 照语音输入的格式分段、分点，译得地道。别的让模型发挥，靠实际输出和他的反馈慢慢调。
@@ -122,6 +124,14 @@ ${OUTPUT_FORMAT}
 
 /** 跟在录音后面的那句话：再说一遍目标语言（只给录音时，模型偶尔不按格式写） */
 export const nativeTranslateReminder = (language) => `把上面这段录音整理成原文，再译成${language.prompt}，按格式输出。`;
+
+/** 带上光标上下文的翻译提醒语（只放用户消息）。 */
+export function nativeTranslateReminderWithContext(language, context = null) {
+  const base = nativeTranslateReminder(language);
+  const block = formatContextBlock(context);
+  if (!block) return base;
+  return `${block}\n\n上面是用户当前光标所在的上下文（仅供参考，帮助判断人名、专业术语与语境，不能译入原文以外的内容）。\n${base}`;
+}
 
 /**
  * 用户词典：他常说的专有名词，整理原文时照这里的写法；译文里照留，目标语言有通行写法的用通行写法。

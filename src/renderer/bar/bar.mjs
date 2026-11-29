@@ -142,6 +142,15 @@ function start() {
       onPartial: (text) => showPreview(current, text),
     }),
   );
+  // 与启动麦克风并行读取光标周围文字与前台窗口标题：不拖慢开口，拿到了再补送给服务端
+  current.ready
+    .then(async () => {
+      if (!current.config?.contextAware || typeof window.speakmore.readContext !== "function") return;
+      const context = await window.speakmore.readContext();
+      await current.begun;
+      if (session === current && !current.cancelled && context) voice.sendContext(context);
+    })
+    .catch((error) => console.warn("读取光标上下文失败", error));
   (async () => {
     await current.begun;
     const recording = await startRecording({

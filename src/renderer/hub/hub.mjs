@@ -136,6 +136,7 @@ content.addEventListener("scroll", () => content.toggleAttribute("data-scrolled"
 
 window.speakmore.onHistoryChanged(refreshData);
 window.speakmore.onSetupChanged(refreshSetup);
+window.speakmore.onVocabularyChanged?.(() => vocabulary.shown());
 // 菜单栏、命令行、首次引导要打开某一页（"显示历史记录"、"设置…"、"前往引擎"）
 window.speakmore.onNavigate(({ route, pane, engine: section, presets }) => {
   if (route) navigate(route);
