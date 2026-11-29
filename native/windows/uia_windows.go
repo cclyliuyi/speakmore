@@ -1,14 +1,15 @@
 package main
 
-// 用 UI Automation 读前台应用里选中的文字（划词翻译）。纯标准库：COM 接口按 vtable 下标直接调，不引第三方包。
+// 用 UI Automation 读前台应用里选中的文字（划词翻译）和光标周围上下文（语音输入）。纯标准库：COM 接口按 vtable 下标直接调，不引第三方包。
 // 下标照 mingw-w64 的 uiautomationclient.h（2026-10-22 的 master）里各接口的 Vtbl 结构数的，前三个是 IUnknown 的
 // QueryInterface、AddRef、Release：
 //   IUIAutomation                 8 GetFocusedElement、14 get_ControlViewWalker
-//   IUIAutomationElement          14 GetCurrentPatternAs
+//   IUIAutomationElement          14 GetCurrentPatternAs、21 get_CurrentControlType、35 get_CurrentIsPassword
 //   IUIAutomationTreeWalker       3 GetParentElement
-//   IUIAutomationTextPattern      5 GetSelection
+//   IUIAutomationValuePattern     4 get_CurrentValue、5 get_CurrentIsReadOnly
+//   IUIAutomationTextPattern      5 GetSelection、7 get_DocumentRange
 //   IUIAutomationTextRangeArray   3 get_Length、4 GetElement
-//   IUIAutomationTextRange        10 GetBoundingRectangles、12 GetText
+//   IUIAutomationTextRange        3 Clone、5 CompareEndpoints、10 GetBoundingRectangles、12 GetText、14 MoveEndpointByUnit、15 MoveEndpointByRange
 // 调用都在一个专门的线程上（uiaWorker）：跨进程问前台应用，应用卡住时会跟着卡，不能放在键盘钩子的线程上。
 // 应用卡死、到点没回的，那个线程就丢下不管（它回来以后自己退出），下一次另起一个。
 
@@ -48,9 +49,10 @@ type guid struct {
 
 // 照 uiautomationclient.h 的 DEFINE_GUID
 var (
-	clsidCUIAutomation          = guid{0xff48dba4, 0x60ef, 0x4201, [8]byte{0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e}}
-	iidIUIAutomation            = guid{0x30cbe57d, 0xd9d0, 0x452a, [8]byte{0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee}}
-	iidIUIAutomationTextPattern = guid{0x32eba289, 0x3583, 0x42c9, [8]byte{0x9c, 0x59, 0x3b, 0x6d, 0x9a, 0x1e, 0x9b, 0x6a}}
+	clsidCUIAutomation           = guid{0xff48dba4, 0x60ef, 0x4201, [8]byte{0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e}}
+	iidIUIAutomation             = guid{0x30cbe57d, 0xd9d0, 0x452a, [8]byte{0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee}}
+	iidIUIAutomationTextPattern  = guid{0x32eba289, 0x3583, 0x42c9, [8]byte{0x9c, 0x59, 0x3b, 0x6d, 0x9a, 0x1e, 0x9b, 0x6a}}
+	iidIUIAutomationValuePattern = guid{0xa94cd8b1, 0x0844, 0x4cd6, [8]byte{0x9d, 0x2d, 0x64, 0x05, 0x37, 0xab, 0x39, 0xe9}}
 )
 
 const (
@@ -58,7 +60,17 @@ const (
 	clsctxInprocServer  = 0x1
 	rpcEChangedMode     = 0x80010106
 
-	uiaTextPatternID = 10014
+	uiaValuePatternID = 10002
+	uiaTextPatternID  = 10014
+
+	uiaControlTypeEdit     = 50004
+	uiaControlTypeDocument = 50030
+
+	textEndpointStart = 0
+	textEndpointEnd   = 1
+	textUnitCharacter = 0
+
+	maxDocumentFallbackUnits = 8192
 
 	// 选中的文字往上找几层祖先去找 TextPattern：网页里焦点停在链接上、选的却是旁边正文时，TextPattern 在文档上
 	maxTextPatternHops = 4
@@ -253,55 +265,211 @@ func readRange(item comPtr) (string, []float64) {
 	return text, rects
 }
 
+// ---------- 上下文读取 ----------
+
+func readRangeText(item comPtr, maxUnits int) string {
+	var bstr uintptr
+	limit := maxUnits + 2
+	if maxUnits <= 0 {
+		limit = -1
+	}
+	hr, _, _ := syscall.SyscallN(item.method(12), uintptr(item), uintptr(int32(limit)), uintptr(unsafe.Pointer(&bstr)))
+	if failed(hr) {
+		return ""
+	}
+	return takeBSTR(bstr)
+}
+
+func cloneRange(item comPtr) comPtr {
+	var cloned comPtr
+	hr, _, _ := syscall.SyscallN(item.method(3), uintptr(item), uintptr(unsafe.Pointer(&cloned)))
+	if failed(hr) {
+		return 0
+	}
+	return cloned
+}
+
+func elementIsPassword(element comPtr) bool {
+	var isPassword int32
+	hr, _, _ := syscall.SyscallN(element.method(35), uintptr(element), uintptr(unsafe.Pointer(&isPassword)))
+	return !failed(hr) && isPassword != 0
+}
+
+func elementControlType(element comPtr) int32 {
+	var controlType int32
+	hr, _, _ := syscall.SyscallN(element.method(21), uintptr(element), uintptr(unsafe.Pointer(&controlType)))
+	if failed(hr) {
+		return 0
+	}
+	return controlType
+}
+
+func readContextFromTextPattern(text comPtr, maxBefore, maxAfter int) (before, selected, after string, ok bool) {
+	var ranges comPtr
+	if hr, _, _ := syscall.SyscallN(text.method(5), uintptr(text), uintptr(unsafe.Pointer(&ranges))); failed(hr) || ranges == 0 {
+		return "", "", "", false
+	}
+	defer ranges.release()
+	var length int32
+	if hr, _, _ := syscall.SyscallN(ranges.method(3), uintptr(ranges), uintptr(unsafe.Pointer(&length))); failed(hr) || length <= 0 {
+		return "", "", "", false
+	}
+	var sel comPtr
+	if hr, _, _ := syscall.SyscallN(ranges.method(4), uintptr(ranges), 0, uintptr(unsafe.Pointer(&sel))); failed(hr) || sel == 0 {
+		return "", "", "", false
+	}
+	defer sel.release()
+
+	selected = clipUTF16(readRangeText(sel, maxSelectedContextUnits), maxSelectedContextUnits)
+
+	// 光标之前：复制选区，把终点贴到选区起点，再把起点往前移 maxBefore 个字符；若 MoveEndpointByUnit 不受支持则退回 DocumentRange
+	if maxBefore > 0 {
+		if pre := cloneRange(sel); pre != 0 {
+			defer pre.release()
+			if hr, _, _ := syscall.SyscallN(pre.method(15), uintptr(pre), textEndpointEnd, uintptr(sel), textEndpointStart); !failed(hr) {
+				var moved int32
+				hr, _, _ = syscall.SyscallN(pre.method(14), uintptr(pre), textEndpointStart, textUnitCharacter, uintptr(int32(-(maxBefore + 2))), uintptr(unsafe.Pointer(&moved)))
+				if !failed(hr) && moved != 0 {
+					before = clipTailUTF16(readRangeText(pre, maxBefore), maxBefore)
+				} else {
+					var doc comPtr
+					if hr, _, _ := syscall.SyscallN(text.method(7), uintptr(text), uintptr(unsafe.Pointer(&doc))); !failed(hr) && doc != 0 {
+						defer doc.release()
+						if hr, _, _ := syscall.SyscallN(doc.method(15), uintptr(doc), textEndpointEnd, uintptr(sel), textEndpointStart); !failed(hr) {
+							before = clipTailUTF16(readRangeText(doc, maxDocumentFallbackUnits), maxBefore)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 光标之后：复制选区，把起点贴到选区终点，再把终点往后移 maxAfter 个字符
+	if maxAfter > 0 {
+		if post := cloneRange(sel); post != 0 {
+			defer post.release()
+			if hr, _, _ := syscall.SyscallN(post.method(15), uintptr(post), textEndpointStart, uintptr(sel), textEndpointEnd); !failed(hr) {
+				var moved int32
+				hr, _, _ = syscall.SyscallN(post.method(14), uintptr(post), textEndpointEnd, textUnitCharacter, uintptr(int32(maxAfter+2)), uintptr(unsafe.Pointer(&moved)))
+				if !failed(hr) && moved != 0 {
+					after = clipUTF16(readRangeText(post, maxAfter), maxAfter)
+				} else {
+					var doc comPtr
+					if hr, _, _ := syscall.SyscallN(text.method(7), uintptr(text), uintptr(unsafe.Pointer(&doc))); !failed(hr) && doc != 0 {
+						defer doc.release()
+						if hr, _, _ := syscall.SyscallN(doc.method(15), uintptr(doc), textEndpointStart, uintptr(sel), textEndpointEnd); !failed(hr) {
+							after = clipUTF16(readRangeText(doc, maxAfter), maxAfter)
+						}
+					}
+				}
+			}
+		}
+	}
+	return before, selected, after, true
+}
+
+func readFocusedContext(automation comPtr, maxBefore, maxAfter int) (focusContext, error) {
+	var ctx focusContext
+	var focused comPtr
+	if hr, _, _ := syscall.SyscallN(automation.method(8), uintptr(automation), uintptr(unsafe.Pointer(&focused))); failed(hr) {
+		return ctx, hresultError{"GetFocusedElement", hr}
+	}
+	if focused == 0 {
+		ctx.Reason = "none"
+		return ctx, nil
+	}
+	defer focused.release()
+
+	if elementIsPassword(focused) {
+		ctx.Reason = "password"
+		return ctx, nil
+	}
+
+	ctrlType := elementControlType(focused)
+	valuePat := patternOf(focused, uiaValuePatternID, &iidIUIAutomationValuePattern)
+	if valuePat != 0 {
+		defer valuePat.release()
+	}
+
+	editable := ctrlType == uiaControlTypeEdit || ctrlType == uiaControlTypeDocument
+	if valuePat != 0 {
+		var readOnly int32
+		if hr, _, _ := syscall.SyscallN(valuePat.method(5), uintptr(valuePat), uintptr(unsafe.Pointer(&readOnly))); !failed(hr) {
+			editable = readOnly == 0
+		}
+	}
+	ctx.Editable = editable
+
+	if text := textPatternNear(automation, focused); text != 0 {
+		defer text.release()
+		before, selected, after, ok := readContextFromTextPattern(text, maxBefore, maxAfter)
+		if ok {
+			ctx.Before = before
+			ctx.Selected = selected
+			ctx.After = after
+			ctx.Via = "uia"
+			return ctx, nil
+		}
+	}
+
+	if valuePat != 0 {
+		var bstr uintptr
+		if hr, _, _ := syscall.SyscallN(valuePat.method(4), uintptr(valuePat), uintptr(unsafe.Pointer(&bstr))); !failed(hr) {
+			ctx.Before = clipTailUTF16(takeBSTR(bstr), maxBefore)
+			ctx.Via = "value"
+			return ctx, nil
+		}
+	}
+
+	ctx.Via = "uia"
+	ctx.Reason = "none"
+	return ctx, nil
+}
+
 // ---------- 专门的线程 ----------
 
-type uiaAnswer struct {
-	reading uiaReading
-	err     error
-}
+type uiaJob func(automation comPtr)
 
 var (
 	uiaMu sync.Mutex
 	// 现在那个线程收活的口子；到点没回的线程被丢下时清空，下一次另起
-	uiaJobs chan chan uiaAnswer
+	uiaJobs chan uiaJob
 )
 
 var errUIATimeout = errors.New("UI Automation 到点没回")
 
-func startUIAWorker() chan chan uiaAnswer {
-	jobs := make(chan chan uiaAnswer)
+func startUIAWorker() chan uiaJob {
+	jobs := make(chan uiaJob)
 	go func() {
 		// 不解锁：COM 的状态跟着这个系统线程，goroutine 结束时线程一起退掉，干净
 		runtime.LockOSThread()
 		hr, _, _ := procCoInitializeEx.Call(0, coinitMultithreaded)
 		if failed(hr) && uint32(hr) != rpcEChangedMode {
-			for done := range jobs {
-				done <- uiaAnswer{err: hresultError{"CoInitializeEx", hr}}
+			for job := range jobs {
+				job(0)
 			}
 			return
 		}
 		defer procCoUninitialize.Call()
 		var automation comPtr
 		defer func() { automation.release() }()
-		for done := range jobs {
+		for job := range jobs {
 			if automation == 0 {
 				hr, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidCUIAutomation)), 0, clsctxInprocServer,
 					uintptr(unsafe.Pointer(&iidIUIAutomation)), uintptr(unsafe.Pointer(&automation)))
 				if failed(hr) || automation == 0 {
 					automation = 0
-					done <- uiaAnswer{err: hresultError{"CoCreateInstance(CUIAutomation)", hr}}
+					job(0)
 					continue
 				}
 			}
-			reading, err := readFocused(automation)
-			done <- uiaAnswer{reading: reading, err: err}
+			job(automation)
 		}
 	}()
 	return jobs
 }
 
-// 问一次 UIA，最多等 timeout。同一时间只有一次 selection 在问（selection_windows.go 排着队）
-func uiaRead(timeout time.Duration) (uiaReading, error) {
+func uiaRun(timeout time.Duration, fn func(automation comPtr)) error {
 	uiaMu.Lock()
 	if uiaJobs == nil {
 		uiaJobs = startUIAWorker()
@@ -311,24 +479,60 @@ func uiaRead(timeout time.Duration) (uiaReading, error) {
 
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	done := make(chan uiaAnswer, 1)
+	done := make(chan struct{}, 1)
+	job := uiaJob(func(automation comPtr) {
+		fn(automation)
+		done <- struct{}{}
+	})
 	select {
-	case jobs <- done:
+	case jobs <- job:
 	case <-deadline.C:
 		retireUIAWorker(jobs)
-		return uiaReading{}, errUIATimeout
+		return errUIATimeout
 	}
 	select {
-	case answer := <-done:
-		return answer.reading, answer.err
+	case <-done:
+		return nil
 	case <-deadline.C:
 		retireUIAWorker(jobs)
-		return uiaReading{}, errUIATimeout
+		return errUIATimeout
 	}
 }
 
+// 问一次 UIA 取选区，最多等 timeout。同一时间只有一次 selection/context 在问
+func uiaRead(timeout time.Duration) (uiaReading, error) {
+	var reading uiaReading
+	var err error
+	if runErr := uiaRun(timeout, func(automation comPtr) {
+		if automation == 0 {
+			err = errors.New("CUIAutomation 初始化失败")
+			return
+		}
+		reading, err = readFocused(automation)
+	}); runErr != nil {
+		return uiaReading{}, runErr
+	}
+	return reading, err
+}
+
+// 问一次 UIA 取焦点上下文，最多等 timeout
+func uiaReadContext(timeout time.Duration, maxBefore, maxAfter int) (focusContext, error) {
+	var ctx focusContext
+	var err error
+	if runErr := uiaRun(timeout, func(automation comPtr) {
+		if automation == 0 {
+			err = errors.New("CUIAutomation 初始化失败")
+			return
+		}
+		ctx, err = readFocusedContext(automation, maxBefore, maxAfter)
+	}); runErr != nil {
+		return focusContext{}, runErr
+	}
+	return ctx, err
+}
+
 // 丢下卡住的那个线程：关掉它的口子，它回来交完这一次就退出
-func retireUIAWorker(jobs chan chan uiaAnswer) {
+func retireUIAWorker(jobs chan uiaJob) {
 	uiaMu.Lock()
 	defer uiaMu.Unlock()
 	if uiaJobs == jobs {

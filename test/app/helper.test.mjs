@@ -29,6 +29,22 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     return emit({ event: "selection", id: command.id, text: "picked",
       rect: { x: 10, y: 20, width: 300, height: 18 }, via: "ax", ms: 9 });
   }
+  if (command.cmd === "context") {
+    if (command.id === 2) return;
+    return emit({
+      event: "context",
+      id: command.id,
+      app: "Code",
+      title: "notes.md",
+      window: 42,
+      before: "张伟和",
+      selected: "",
+      after: "在开会",
+      editable: true,
+      via: "uia",
+      ms: 7,
+    });
+  }
   const { id, text } = command;
   if (text === "不回") return;
   if (text === "退出") process.exit(3);
@@ -214,6 +230,36 @@ test("取选区：按 id 认回各自的回执，不往上转；回执不来时�
   helper.stop();
 });
 
+test("取上下文：按 id 认回各自的回执，不往上转；回执不来时按没取到算", async () => {
+  const { helper, seen } = start();
+  assert.deepEqual(await helper.context({ before: 800, after: 200 }), {
+    app: "Code",
+    title: "notes.md",
+    window: 42,
+    before: "张伟和",
+    selected: "",
+    after: "在开会",
+    editable: true,
+    via: "uia",
+    reason: null,
+    ms: 7,
+  });
+  assert.deepEqual(await helper.context({ timeoutMs: 50 }), {
+    app: "",
+    title: "",
+    window: null,
+    before: "",
+    selected: "",
+    after: "",
+    editable: false,
+    via: null,
+    reason: "timeout",
+    ms: null,
+  });
+  assert.ok(!seen.some((event) => event.event === "context"));
+  helper.stop();
+});
+
 test("小帮手不在了：探测按不冲突算，系统信息是空的", async () => {
   const { helper, events } = start();
   const exited = once(events, "exit");
@@ -223,4 +269,5 @@ test("小帮手不在了：探测按不冲突算，系统信息是空的", async
   assert.deepEqual(await helper.probe({ mods: [55], key: 49 }), { conflict: false, timedOut: true });
   assert.deepEqual(await helper.info(), {});
   assert.equal((await helper.selection()).reason, "gone");
+  assert.equal((await helper.context()).reason, "gone");
 });

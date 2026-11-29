@@ -421,6 +421,25 @@ func testSelection() {
     check(parseOutside(json["c"]) == nil, "字符串不算布尔")
 }
 
+func testContext() {
+    check(clipTail("abcdef", limit: 3) == "def", "末尾截取 ASCII")
+    check(clipTail("a😀b", limit: 2) == "b", "末尾截取不劈开代理对")
+    check(clipTail("a😀b", limit: 3) == "😀b", "末尾截取够放整个代理对")
+
+    let split = splitContextText("你好张伟，明天开会", location: 2, length: 2, maxBefore: 10, maxAfter: 4)
+    check(split.before == "你好" && split.selected == "张伟" && split.after == "，明天开", "按 UTF-16 偏移拆出前/选中/后")
+
+    let blocked = contextEvent(id: 1, app: "Terminal", title: "zsh", window: 42,
+                               before: "secret", selected: "s", after: "e",
+                               editable: true, via: "ax", reason: "terminal", ms: 5)
+    check(blocked["before"] as? String == "" && blocked["reason"] as? String == "terminal", "拦截时不带正文")
+
+    let ok = contextEvent(id: 2, app: "Notes", title: "Memo", window: 43,
+                          before: "hello ", selected: "", after: "world",
+                          editable: true, via: "ax", reason: nil, ms: 8)
+    check(ok["before"] as? String == "hello " && ok["after"] as? String == "world" && ok["reason"] == nil, "正常上下文")
+}
+
 func testSerialJobs() {
     let jobs = SerialJobs()
     var log: [String] = []
@@ -453,6 +472,7 @@ testParseBindings()
 testRecorder()
 testProbe()
 testSelection()
+testContext()
 testSerialJobs()
 
 for failure in failures { print("✖ \(failure)") }

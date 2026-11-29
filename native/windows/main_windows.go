@@ -396,6 +396,13 @@ func handle(line []byte) {
 			return
 		}
 		handleSelection(id)
+	case "context":
+		id, before, after, err := parseContext(cmd)
+		if err != nil {
+			emit(event{"event": "error", "message": err.Error()})
+			return
+		}
+		handleContext(id, before, after)
 	case "record":
 		on, err := parseRecord(cmd.On)
 		if err != nil {

@@ -12,6 +12,9 @@
 //	                                                  selection 的答复，一定回一条（selection_windows.go）：rect 是选区的外接矩形（物理像素），
 //	                                                  不知道就不带；via 是 uia 或 copy；ms 是用了多久；text 是空的时
 //	                                                  不带 rect，带 reason：none（没选中）、elevated（前台是管理员窗口）、failed（出错了，另报 error）
+//	          {"event":"context","id":7,"app":"…","title":"…","window":123,"before":"…","selected":"…","after":"…","editable":true,"via":"uia","ms":12}
+//	                                                  context 的答复，一定回一条（context_windows.go）：读取焦点应用与输入框光标周围文字；
+//	                                                  拦截或失败时不带正文，带 reason（password / terminal / elevated / self / none / failed）
 //	          {"event":"relistened","reason":"resume"}            睡眠唤醒（resume）、解锁或切回这个用户（unlock）以后重装了键盘钩子
 //	          {"event":"elevated_foreground","on":true,"pid":42}   前台换成了以管理员身份运行的窗口（换走了是 on:false，不带 pid）
 //	          {"event":"recording","on":true,"mods":[163],"keys":[100]}   录键模式里按住的键：进入时先报一次两个空的，之后每变一次报一次
@@ -24,6 +27,7 @@
 //	          {"cmd":"capture","regions":[{"id":"cancel","x":0,"y":0,"width":28,"height":28}]}   屏幕上的物理像素
 //	          {"cmd":"capture","regions":[…],"outside":true}   划词卡片：块外的左键按下另报 outside，这一下照常放行
 //	          {"cmd":"selection","id":7}                       取前台应用里选中的文字（划词翻译）
+//	          {"cmd":"context","id":7,"before":1500,"after":500} 取前台应用名、窗口标题和光标周围文字
 //	          {"cmd":"release"}
 //	          {"cmd":"record","on":true}   进入录键模式，已经在录就从头录；on:false 离开，没在录时什么也不报
 //	          {"cmd":"probe","id":7,"mods":[163],"key":100}   mods、key 的写法同 bind 的一个绑定
@@ -83,6 +87,8 @@ type command struct {
 	Cmd      string          `json:"cmd"`
 	ID       *int            `json:"id"`
 	Text     *string         `json:"text"`
+	Before   *int            `json:"before"`
+	After    *int            `json:"after"`
 	Regions  json.RawMessage `json:"regions"`
 	Outside  json.RawMessage `json:"outside"`
 	Bindings json.RawMessage `json:"bindings"`
@@ -146,6 +152,28 @@ func parseSelection(c command) (int, error) {
 		return 0, errors.New("selection 需要整数 id")
 	}
 	return *c.ID, nil
+}
+
+// context 命令带一个整数 id，before/after 可选，默认 1500/500，上限 maxSelectionUnits
+func parseContext(c command) (int, int, int, error) {
+	if c.ID == nil {
+		return 0, 0, 0, errors.New("context 需要整数 id")
+	}
+	before := defaultBeforeUnits
+	if c.Before != nil {
+		if *c.Before < 0 {
+			return 0, 0, 0, errors.New("context 的 before 不能小于 0")
+		}
+		before = min(*c.Before, maxSelectionUnits)
+	}
+	after := defaultAfterUnits
+	if c.After != nil {
+		if *c.After < 0 {
+			return 0, 0, 0, errors.New("context 的 after 不能小于 0")
+		}
+		after = min(*c.After, maxSelectionUnits)
+	}
+	return *c.ID, before, after, nil
 }
 
 // 装不上的一个绑定和为什么：invalid 是它不合规矩，needs_listen 是键盘钩子没装上

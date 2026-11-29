@@ -117,6 +117,18 @@ Thread.detachNewThread {
                 continue
             }
             DispatchQueue.main.async { selection(id: id) }
+        case "context":
+            guard let id = object["id"] as? Int else {
+                emit(["event": "error", "message": "context 需要整数 id"])
+                continue
+            }
+            let before = (object["before"] as? Int) ?? defaultBeforeUnits
+            let after = (object["after"] as? Int) ?? defaultAfterUnits
+            if before < 0 || after < 0 {
+                emit(["event": "error", "message": "context 的 before 和 after 不能小于 0"])
+                continue
+            }
+            DispatchQueue.main.async { context(id: id, before: before, after: after) }
         case "release":
             DispatchQueue.main.async { capture(false) }
         case "record":

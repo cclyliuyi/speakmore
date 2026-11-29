@@ -4,6 +4,9 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -36,6 +39,7 @@ var (
 	procRegisterClipboardFormat           = user32.NewProc("RegisterClipboardFormatW")
 	procGetForegroundWindow               = user32.NewProc("GetForegroundWindow")
 	procGetClassNameW                     = user32.NewProc("GetClassNameW")
+	procGetWindowTextW                    = user32.NewProc("GetWindowTextW")
 	procGetWindowThreadProcess            = user32.NewProc("GetWindowThreadProcessId")
 	procMapVirtualKeyW                    = user32.NewProc("MapVirtualKeyW")
 	procMapVirtualKeyExW                  = user32.NewProc("MapVirtualKeyExW")
@@ -53,9 +57,10 @@ var (
 	procGlobalLock        = kernel32.NewProc("GlobalLock")
 	procGlobalUnlock      = kernel32.NewProc("GlobalUnlock")
 	procGlobalSize        = kernel32.NewProc("GlobalSize")
-	procOpenProcess       = kernel32.NewProc("OpenProcess")
-	procCloseHandle       = kernel32.NewProc("CloseHandle")
-	procGetCurrentProcess = kernel32.NewProc("GetCurrentProcess")
+	procOpenProcess                = kernel32.NewProc("OpenProcess")
+	procCloseHandle                = kernel32.NewProc("CloseHandle")
+	procGetCurrentProcess          = kernel32.NewProc("GetCurrentProcess")
+	procQueryFullProcessImageNameW = kernel32.NewProc("QueryFullProcessImageNameW")
 
 	procOpenProcessToken    = advapi32.NewProc("OpenProcessToken")
 	procGetTokenInformation = advapi32.NewProc("GetTokenInformation")
@@ -224,12 +229,68 @@ func foregroundBlocksInput() bool {
 // 前台窗口的类名；没有前台窗口、拿不到时是空的
 func foregroundClass() string {
 	window, _, _ := procGetForegroundWindow.Call()
+	return windowClassOf(window)
+}
+
+func windowClassOf(window uintptr) string {
 	if window == 0 {
 		return ""
 	}
 	var name [256]uint16
 	length, _, _ := procGetClassNameW.Call(window, uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
 	return syscall.UTF16ToString(name[:length])
+}
+
+func windowTitleOf(window uintptr) string {
+	if window == 0 {
+		return ""
+	}
+	var title [512]uint16
+	length, _, _ := procGetWindowTextW.Call(window, uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
+	return syscall.UTF16ToString(title[:length])
+}
+
+func processNameOf(pid uint32) string {
+	if pid == 0 {
+		return ""
+	}
+	process, _, _ := procOpenProcess.Call(processQueryLimitedInformation, 0, uintptr(pid))
+	if process == 0 {
+		return ""
+	}
+	defer procCloseHandle.Call(process)
+	var buf [512]uint16
+	size := uint32(len(buf))
+	ok, _, _ := procQueryFullProcessImageNameW.Call(process, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
+	if ok == 0 || size == 0 {
+		return ""
+	}
+	base := filepath.Base(syscall.UTF16ToString(buf[:size]))
+	return strings.TrimSuffix(base, filepath.Ext(base))
+}
+
+func isOwnProcess(pid uint32) bool {
+	if pid == 0 {
+		return false
+	}
+	return int(pid) == os.Getpid() || int(pid) == os.Getppid()
+}
+
+// 前台窗口的基本信息：窗口句柄、进程号、应用名、标题、类名、是否被权限隔离或属于自己
+func foregroundWindowInfo() (hwnd uintptr, pid uint32, app string, title string, className string, elevated bool) {
+	hwnd, _, _ = procGetForegroundWindow.Call()
+	if hwnd == 0 {
+		return 0, 0, "", "", "", false
+	}
+	className = windowClassOf(hwnd)
+	title = windowTitleOf(hwnd)
+	self, _, _ := procGetCurrentProcess.Call()
+	selfElevated := processElevated(self)
+	blocked, windowPid := windowBlocksInput(hwnd)
+	pid = windowPid
+	elevated = !selfElevated && blocked
+	app = processNameOf(pid)
+	return hwnd, pid, app, title, className, elevated
 }
 
 // 这个窗口所在的进程是不是以管理员身份运行（不管我们自己是不是），和它的进程号。

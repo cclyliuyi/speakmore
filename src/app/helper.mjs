@@ -10,8 +10,23 @@ const QUERY_TIMEOUT_MS = 1_500;
  * 留一点余量；Mac 版问辅助功能 0.5 秒到点，再模拟 ⌘C 也差不多
  */
 const SELECTION_TIMEOUT_MS = 3_500;
+/** 取光标上下文等多久：说话前异步采一次、贴完字轮询一次，不拖慢流程 */
+const CONTEXT_TIMEOUT_MS = 800;
 /** 取选区没有回执时的样子：reason 说为什么（timeout 到点了、gone 小帮手不在） */
 const noSelection = (reason) => ({ text: "", rect: null, via: null, reason, ms: null });
+/** 取上下文没有回执时的样子 */
+const noContext = (reason) => ({
+  app: "",
+  title: "",
+  window: null,
+  before: "",
+  selected: "",
+  after: "",
+  editable: false,
+  via: null,
+  reason,
+  ms: null,
+});
 
 /**
  * 小帮手的源码、编好的可执行文件、指纹文件在哪。App 启动时要用，所以放在这一层：
@@ -53,6 +68,9 @@ export function startHelper(command, { args = [], onEvent, log }) {
   /** 发出去还没回的取选区：id → 回执来了交给谁 */
   const selections = new Map();
   let nextSelection = 1;
+  /** 发出去还没回的取上下文：id → 回执来了交给谁 */
+  const contexts = new Map();
+  let nextContext = 1;
   /** 问系统信息的，按发出的先后排着：回执不带 id，一问一答 */
   const infos = [];
   let exited = false;
@@ -83,6 +101,8 @@ export function startHelper(command, { args = [], onEvent, log }) {
       probes.get(event.id)?.(event);
     } else if (event.event === "selection") {
       selections.get(event.id)?.(event);
+    } else if (event.event === "context") {
+      contexts.get(event.id)?.(event);
     } else if (event.event === "info") {
       infos.shift()?.(event);
     } else if (event.event === "error") {
@@ -101,6 +121,7 @@ export function startHelper(command, { args = [], onEvent, log }) {
     // 探测、系统信息的等着的照常有个结果：按"没查到"算
     for (const answer of probes.values()) answer(null);
     for (const answer of selections.values()) answer(null);
+    for (const answer of contexts.values()) answer(null);
     for (const answer of infos.splice(0)) answer(null);
     onEvent({ event: "exit", code, signal });
   };
@@ -239,6 +260,37 @@ export function startHelper(command, { args = [], onEvent, log }) {
         };
         selections.set(id, answer);
         send({ cmd: "selection", id });
+      });
+    },
+    /**
+     * 取前台应用名、窗口标题和光标周围的文字（上下文感知、修改跟踪）。回执不来时按没取到算，reason 写 timeout 或 gone
+     * @param {{ before?: number, after?: number, timeoutMs?: number }} [options]
+     */
+    context({ before = 1_500, after = 500, timeoutMs = CONTEXT_TIMEOUT_MS } = {}) {
+      if (exited || stopping) return Promise.resolve(noContext("gone"));
+      const id = nextContext++;
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => answer(undefined), timeoutMs);
+        const answer = (event) => {
+          clearTimeout(timer);
+          contexts.delete(id);
+          if (event === undefined) return resolve(noContext("timeout"));
+          if (event === null) return resolve(noContext("gone"));
+          resolve({
+            app: typeof event.app === "string" ? event.app : "",
+            title: typeof event.title === "string" ? event.title : "",
+            window: Number.isFinite(event.window) ? event.window : null,
+            before: typeof event.before === "string" ? event.before : "",
+            selected: typeof event.selected === "string" ? event.selected : "",
+            after: typeof event.after === "string" ? event.after : "",
+            editable: event.editable === true,
+            via: typeof event.via === "string" ? event.via : null,
+            reason: typeof event.reason === "string" ? event.reason : null,
+            ms: Number.isFinite(event.ms) ? event.ms : null,
+          });
+        };
+        contexts.set(id, answer);
+        send({ cmd: "context", id, before, after });
       });
     },
     /** 关掉标准输入，小帮手会自己退出 */
