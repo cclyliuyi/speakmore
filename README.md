@@ -49,6 +49,7 @@
 - 自动去除语气词、重复与改口内容（直出、混合方式）。
 - 自动补全标点，较长内容分段、分条。
 - 词典中的专有名词、产品名与术语按词典的写法输出。
+- 开口时自动读取光标周围文字与当前窗口标题以理解语境，准确分辨同音词、人名与专业术语。
 - 三种识别方式并列可选，离线方式完全在本机运行，不上传任何数据。
 
 ### 🌐 语音翻译
@@ -98,9 +99,9 @@
 ## 🚀 安装
 
 <p align="center">
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.21.0/SpeakMore-arm64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Apple%20芯片-111?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Apple 芯片）" /></a>
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.21.0/SpeakMore-x64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Intel）" /></a>
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.21.0/SpeakMore-Setup-x64.exe"><img src="https://img.shields.io/badge/下载-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 版" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.22.0/SpeakMore-arm64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Apple%20芯片-111?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Apple 芯片）" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.22.0/SpeakMore-x64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Intel）" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.22.0/SpeakMore-Setup-x64.exe"><img src="https://img.shields.io/badge/下载-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 版" /></a>
 </p>
 
 **macOS**
@@ -198,6 +199,7 @@ macOS 上读取选中的文字需要辅助功能权限，首次引导中一并�
 **词典**
 
 - 常说的专有名词、产品名与术语加入词典后，语音输入与语音翻译按词典的写法输出；划词翻译不使用词典。
+- 粘贴后手动修正识别有误的人名或专有名词时，自动学习并记入本机词典。
 - 支持从单列 CSV 或每行一词的文本导入，已有的词跳过。
 - 词典仅保存在本机，随请求发送给所选模型；离线方式下不离开本机。支持词典的模型列于词典页。
 
@@ -205,7 +207,7 @@ macOS 上读取选中的文字需要辅助功能权限，首次引导中一并�
 
 | 一栏 | 内容 |
 | --- | --- |
-| 通用 | 主题、界面语言、开机自启、存储位置、软件更新、源代码 |
+| 通用 | 主题、界面语言、上下文感知、自动学习词典、开机自启、存储位置、软件更新、源代码 |
 | 快捷键 | 三项功能与取消的快捷键，悬浮条上的按键提示 |
 | 翻译 | 语音翻译的目标语言（可设多种，第一种为默认）、划词翻译的目标语言 |
 | 本机模型 | 下载源、加速方式、内存释放 |

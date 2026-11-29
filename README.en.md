@@ -49,6 +49,7 @@ All three start from Right ⌥ (Right Alt on Windows): on its own for voice inpu
 - Filler words, repetitions and self-corrections are removed (Direct and Hybrid modes).
 - Punctuation is added; longer passages are split into paragraphs and lists.
 - Names, products and terms in the dictionary are spelled as written there.
+- Reads text around the cursor and the active window title for context, disambiguating homophones, names and technical terms.
 - Three recognition modes of equal standing; Offline mode runs entirely on device and uploads nothing.
 
 ### 🌐 Voice translation
@@ -98,9 +99,9 @@ All three start from Right ⌥ (Right Alt on Windows): on its own for voice inpu
 ## 🚀 Installation
 
 <p align="center">
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.21.0/SpeakMore-arm64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Apple%20silicon-111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac with Apple silicon" /></a>
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.21.0/SpeakMore-x64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Intel Mac" /></a>
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.21.0/SpeakMore-Setup-x64.exe"><img src="https://img.shields.io/badge/Download-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.22.0/SpeakMore-arm64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Apple%20silicon-111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac with Apple silicon" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.22.0/SpeakMore-x64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Intel Mac" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.22.0/SpeakMore-Setup-x64.exe"><img src="https://img.shields.io/badge/Download-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
 </p>
 
 **macOS**
@@ -198,6 +199,7 @@ Open the main window from the menu bar icon or the Dock. The four pages are on t
 **Dictionary**
 
 - Add the names, products and terms you say often, and voice input and voice translation spell them as written; selection translation does not use the dictionary.
+- When you manually fix a misrecognized name or proper noun right after pasting, it is automatically learned into your local dictionary.
 - Import a one-column CSV or a one-word-per-line text file; existing words are skipped.
 - The dictionary is stored on this device only and sent with each request to the chosen model; in Offline mode it never leaves the device. The dictionary page lists the models that support it.
 
@@ -205,7 +207,7 @@ Open the main window from the menu bar icon or the Dock. The four pages are on t
 
 | Pane | Contents |
 | --- | --- |
-| General | Theme, interface language, launch at login, storage location, software update, source code |
+| General | Theme, interface language, context awareness, dictionary auto-learn, launch at login, storage location, software update, source code |
 | Shortcuts | Hotkeys for the three features and for cancel; key hints on the voice bar |
 | Translation | Voice translation targets (several can be listed; the first is the default) and the selection translation target |
 | On-device models | Download source, acceleration, memory release |
