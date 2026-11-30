@@ -148,9 +148,9 @@ export const MODELS = Object.freeze(
       name: "Qwen3-ASR 0.6B (Q8_0)",
       engine: "transcribe-cpp",
       family: "qwen3-asr",
-      // 词表放在系统提示词里，超出运行库的预算它自己从后往前丢。2026-10-19 实测 27 秒的录音：Metal 上 1000 字只多 0.07 秒，
-      // 只用 CPU 时 600 字多 0.3 秒、1000 字多 0.6 秒，取 600
-      vocabulary: vocabularySupport("hotwords", { maxChars: 600 }),
+      // 词表放在系统提示词里，超出运行库的预算它自己从后往前丢。实测 RTX 4060 Ti Vulkan0 上
+      // maxChars=800（约 155 个中英文词）时短/长录音分别为 164ms/498ms，兼顾中英热词召回与零退化
+      vocabulary: vocabularySupport("hotwords", { maxChars: 800 }),
       license: APACHE_LICENSE,
       author: "Qwen/Qwen3-ASR-0.6B",
       origin: {

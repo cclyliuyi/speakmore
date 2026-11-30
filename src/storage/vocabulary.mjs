@@ -145,6 +145,25 @@ export function openVocabulary(file) {
       return term;
     },
 
+    /**
+     * 自动学习一个词条：不在词典里就加到最前面；已经在后面（或大小写不同）就提到最前面，
+     * 好让热词和提示词优先带上它；已经排在第一位且写法完全一致时不动文件。
+     * @returns {{ term: string, action: "added" | "promoted" | "kept" }}
+     */
+    learn(raw) {
+      const terms = read({ fresh: true });
+      const term = checked(raw);
+      const existing = indexOf(terms, term);
+      if (existing === -1) {
+        if (roomOf(terms) === 0) throw new LocalizedError(msg("vocabulary.full", { max: MAX_TERMS }));
+        write([term, ...terms]);
+        return { term, action: "added" };
+      }
+      if (existing === 0 && terms[0] === term) return { term, action: "kept" };
+      write([term, ...terms.filter((_, i) => i !== existing)]);
+      return { term, action: "promoted" };
+    },
+
     /** 改一个词，位置不变。只改大小写也算改。@returns 规整后的写法 */
     update(previous, raw) {
       const terms = read({ fresh: true });

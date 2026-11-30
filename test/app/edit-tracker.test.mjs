@@ -12,6 +12,17 @@ function makeMemoryVocab(initial = []) {
       list.unshift(term);
       return term;
     },
+    learn(raw) {
+      const idx = list.findIndex((t) => t.toLowerCase() === raw.toLowerCase());
+      if (idx === -1) {
+        list.unshift(raw);
+        return { term: raw, action: "added" };
+      }
+      if (idx === 0 && list[0] === raw) return { term: raw, action: "kept" };
+      list.splice(idx, 1);
+      list.unshift(raw);
+      return { term: raw, action: "promoted" };
+    },
   };
 }
 
@@ -34,8 +45,7 @@ describe("edit tracker", () => {
     const tracker = createEditTracker({
       readContext: async () => {
         stage += 1;
-        if (stage === 1) return { app: "WeChat.exe", title: "项目群", before: "请章伟明天演示" };
-        if (stage === 2) return { app: "WeChat.exe", title: "项目群", before: "请章伟明天演示" };
+        if (stage <= 2) return { app: "WeChat.exe", title: "项目群", before: "请章伟明天演示" };
         return { app: "WeChat.exe", title: "项目群", before: "请张伟明天演示" };
       },
       isEnabled: () => true,
@@ -78,6 +88,87 @@ describe("edit tracker", () => {
     assert.equal(tracker.isActive(), false);
   });
 
+  it("retries baseline capture when app lags pasting into UIA and rescues English fixes when LLM returns []", async () => {
+    let stage = 0;
+    const learnedEvents = [];
+    // 把 Carbon 埋在第 25 名之后（超出前 20 保护区），验证能被重新提取并提到第 1 位
+    const vocab = makeMemoryVocab([...Array.from({ length: 24 }, (_, i) => `term${i}`), "Carbon"]);
+
+    const tracker = createEditTracker({
+      readContext: async () => {
+        stage += 1;
+        // 第 1 次还没上屏，第 2 次拿到粘贴基线，第 3 次用户把 Claude/Gemini 改成 Carbon/Neon
+        if (stage === 1) return { app: "Code.exe", title: "chat", before: "" };
+        if (stage === 2) return { app: "Code.exe", title: "chat", before: "谷歌的 Claude 和 Gemini 都不错" };
+        return { app: "Code.exe", title: "chat", before: "谷歌的 Carbon 和 Neon 都不错" };
+      },
+      isEnabled: () => true,
+      currentRoute: () => ({ mode: "local", polish: { vendor: "deepseek", model: "deepseek-flash" } }),
+      keyOf: () => ({ apiKey: "sk-test" }),
+      vocabulary: vocab,
+      onLearned: (added) => learnedEvents.push(added),
+      log: quiet,
+      createChat: async () => ({
+        endpoint: { id: "deepseek", name: "DeepSeek" },
+        client: {
+          async complete() {
+            // 模拟模型过于保守返回 []
+            return {
+              text: "[]",
+              problem: null,
+              usage: {
+                model: "deepseek-flash",
+                inputTokens: 10,
+                audioTokens: 0,
+                cachedTokens: 0,
+                outputTokens: 2,
+                thinkingTokens: 0,
+                costUsd: 0,
+              },
+            };
+          },
+        },
+      }),
+      timings: { ...FAST, initialDelaysMs: [5, 15, 25] },
+    });
+
+    tracker.track({ audioId: "m1", text: "谷歌的 Claude 和 Gemini 都不错" });
+    await new Promise((r) => setTimeout(r, 140));
+
+    assert.deepEqual(vocab.terms().slice(0, 2), ["Carbon", "Neon"]);
+    assert.deepEqual(learnedEvents, [["Carbon", "Neon"]]);
+  });
+
+  it("settles dirty edits on flush() when user starts a new dictation right after editing", async () => {
+    let stage = 0;
+    const learnedEvents = [];
+    const vocab = makeMemoryVocab();
+
+    const tracker = createEditTracker({
+      readContext: async () => {
+        stage += 1;
+        if (stage === 1) return { app: "notepad.exe", title: "doc", before: "看看 Adobe 和 Claude" };
+        return { app: "notepad.exe", title: "doc", before: "看看 Anthropic 和 Carbon" };
+      },
+      isEnabled: () => true,
+      currentRoute: () => ({ mode: "private" }),
+      keyOf: () => null,
+      vocabulary: vocab,
+      onLearned: (added) => learnedEvents.push(added),
+      log: quiet,
+      timings: { ...FAST, idleSettleMs: 1000, maxWindowMs: 2000 },
+    });
+
+    tracker.track({ audioId: "f1", text: "看看 Adobe 和 Claude" });
+    await new Promise((r) => setTimeout(r, 35));
+    // 用户刚改完就立刻按热键说下一句：flush() 应该立刻结算并学进词典
+    tracker.flush("new_dictation");
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.deepEqual(vocab.terms(), ["Anthropic", "Carbon"]);
+    assert.deepEqual(learnedEvents, [["Anthropic", "Carbon"]]);
+  });
+
   it("settles immediately on chat Enter clear or window switch after user edits text", async () => {
     let stage = 0;
     const learnedEvents = [];
@@ -88,7 +179,6 @@ describe("edit tracker", () => {
         stage += 1;
         if (stage === 1) return { app: "WeChat.exe", title: "团队", before: "找司马意沟通" };
         if (stage === 2) return { app: "WeChat.exe", title: "团队", before: "找司马懿沟通" };
-        // 第三轮用户按了回车发送，输入框瞬间清空
         return { app: "WeChat.exe", title: "团队", before: "" };
       },
       isEnabled: () => true,
@@ -134,7 +224,6 @@ describe("edit tracker", () => {
     assert.equal(chatCalled, false);
     assert.deepEqual(vocabPrivate.terms(), ["SpeakMore"]);
 
-    // 在线模型报错时自动回落到本地抽取
     let stage2 = 0;
     const vocabFallback = makeMemoryVocab();
     const fallbackTracker = createEditTracker({
@@ -154,12 +243,12 @@ describe("edit tracker", () => {
       },
       timings: FAST,
     });
-    fallbackTracker.track({ audioId: "f1", text: "让章伟看看" });
+    fallbackTracker.track({ audioId: "f2", text: "让章伟看看" });
     await new Promise((r) => setTimeout(r, 100));
     assert.deepEqual(vocabFallback.terms(), ["张伟"]);
   });
 
-  it("cancels cleanly when a new dictation starts before settling", async () => {
+  it("cancels cleanly when aborted explicitly", async () => {
     const vocab = makeMemoryVocab();
     let stage = 0;
     const tracker = createEditTracker({
@@ -177,7 +266,7 @@ describe("edit tracker", () => {
       timings: FAST,
     });
     tracker.track({ audioId: "c1", text: "让章伟看看" });
-    tracker.cancel("new_dictation");
+    tracker.cancel("quit");
     await new Promise((r) => setTimeout(r, 90));
     assert.deepEqual(vocab.terms(), []);
     assert.equal(tracker.isActive(), false);

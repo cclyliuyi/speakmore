@@ -21,7 +21,7 @@ test("支持的模型：原生识别、润色都是写进提示词（全部模�
   assert.deepEqual(byName["local/Qwen3-ASR 0.6B (Q8_0)"].vocabulary, {
     kind: "hotwords",
     maxTerms: null,
-    maxChars: 600,
+    maxChars: 800,
     maxTermChars: null,
     maxTermWords: null,
   });

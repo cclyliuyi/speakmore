@@ -294,8 +294,8 @@ function validCandidateTerm(raw, pastedText) {
   return term;
 }
 
-/** 围绕一个中文改动区间向左右按姓氏/词边界扩展，尽量抽到完整人名或专有名词 */
-function expandCjkTerm(chars, span) {
+/** 围绕一个中文改动区间按姓氏/词边界扩展；onlySurname=true 时只抽取完整中文人名 */
+function expandCjkTerm(chars, span, { onlySurname = false } = {}) {
   if (span.to === "" || !isAllHan(span.to)) return null;
   const start = span.start;
   const end = span.end;
@@ -351,6 +351,8 @@ function expandCjkTerm(chars, span) {
     }
   }
 
+  if (onlySurname) return null;
+
   // 3. 一般中文专有词：沿非虚词非标点边界向两侧扩展（最多 8 字）
   let left = start;
   let right = end;
@@ -369,13 +371,7 @@ function expandCjkTerm(chars, span) {
   return [...candidate].length >= 2 ? candidate : null;
 }
 
-/**
- * 纯本地启发式抽取（用于离线隐私模式，以及在线模型失败/超时时的兜底）。
- * @param {string} pastedText
- * @param {string} editedSegment
- * @returns {string[]}
- */
-export function extractTermsLocal(pastedText, editedSegment) {
+function collectLocalTerms(pastedText, editedSegment, { onlyHighConfidence = false } = {}) {
   const pasted = normalizeLineEndings(pastedText).trim();
   const edited = normalizeLineEndings(editedSegment).trim();
   if (!pasted || !edited || pasted === edited) return [];
@@ -397,7 +393,7 @@ export function extractTermsLocal(pastedText, editedSegment) {
   for (const span of spans) {
     if (!span.to || stripIgnored(span.to) === "") continue;
 
-    // 检查是不是落在了英文/数字/技术词上（含混排替换如“瑞艾克特→React”“Speakmore→SpeakMore”）
+    // 检查是不是落在了英文/数字/技术词上（含混排替换如“瑞艾克特→React”“Speakmore→SpeakMore”“Claude→Carbon”）
     const touchesTech =
       [...span.to].some((c) => TECH_CHAR.test(c)) ||
       (span.start > 0 && TECH_CHAR.test(chars[span.start - 1])) ||
@@ -417,7 +413,7 @@ export function extractTermsLocal(pastedText, editedSegment) {
     }
 
     if ([...span.to].some((c) => HAN_CHAR.test(c))) {
-      const term = expandCjkTerm(chars, span);
+      const term = expandCjkTerm(chars, span, { onlySurname: onlyHighConfidence });
       if (term) pushTerm(term);
     }
 
@@ -427,14 +423,29 @@ export function extractTermsLocal(pastedText, editedSegment) {
   return found;
 }
 
-export const LEARN_SYSTEM_PROMPT = `你是语音输入法词典学习助手。用户在粘贴语音识别结果后手动修正了几处错误，你要对比“识别原文”和“用户修改后”，挑出值得放进个人词典的专有名词、人名、公司/产品名、行业术语或固定写法。
+/**
+ * 纯本地启发式抽取（用于离线隐私模式，以及在线模型失败/超时时的兜底）。
+ * @param {string} pastedText
+ * @param {string} editedSegment
+ * @returns {string[]}
+ */
+export const extractTermsLocal = (pastedText, editedSegment) => collectLocalTerms(pastedText, editedSegment);
+
+/**
+ * 高置信度本地兜底抽取：仅提取明确被改过的英文/数字技术词与完整中文姓名。
+ * 当在线模型过于保守返回 [] 时用来补漏。
+ */
+export const extractHighConfidenceLocal = (pastedText, editedSegment) =>
+  collectLocalTerms(pastedText, editedSegment, { onlyHighConfidence: true });
+
+export const LEARN_SYSTEM_PROMPT = `你是语音输入法词典学习助手。用户在粘贴语音识别结果后手动修正了几处错误，你要对比“识别原文”和“用户修改后”，找出所有用户手动改对的英文词、型号/品牌/产品名、缩略词、人名或专业术语，放入个人词典以便下次准确识别。
 
 规则：
-1. 只提取“识别原文”写错或遗漏、“用户修改后”完整出现的词条。
-2. 中文人名必须连姓带名完整提取（例如“章伟→张伟”要提取“张伟”，“司马意→司马懿”要提取“司马懿”），绝不要只输出单字“张”或“懿”。
-3. 英文词、品牌名、代码/框架名保留正确大小写（如 GitHub、TypeScript、SpeakMore）。
-4. 只改了标点、语气词、语法、删减或末尾接着新打的普通句子，不要提取，返回空数组 []。
-5. 只输出一个 JSON 字符串数组（如 ["张伟", "DeepSeek"]），不要任何解释、前后缀或 Markdown 标题。`;
+1. 只要“用户修改后”把某个人名、公司/模型/产品名、专业术语、缩略词或英文单词替换改对（包括识别成了别的常见英文词，如 Adobe→Anthropic、Claude→Carbon、Gemini→Neon、AGI→Haiku），都必须提取改后的词条。
+2. 中文人名必须连姓带名完整提取（例如“章伟→张伟”要提取“张伟”，“司马意→司马懿”要提取“司马懿”），绝不要只输出单字。
+3. 英文词、品牌名、代码/框架名保留正确大小写（如 GitHub、TypeScript、SpeakMore、Carbon、Neon）。
+4. 只改了标点、语气词、语法措辞、纯删减或末尾接着新打的普通句子时，不要提取，返回空数组 []。
+5. 只输出一个 JSON 字符串数组（如 ["Carbon", "Neon", "张伟"]），不要任何解释、前后缀或 Markdown 标题。`;
 
 export function learnUserInput({ pastedText, editedSegment }) {
   const safePasted = normalizeLineEndings(pastedText).replace(CJK_CLOSING_TAG, "<\\/$1>");

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  extractHighConfidenceLocal,
   extractTermsLocal,
   learnUserInput,
   locateEditedSegment,
@@ -55,5 +56,24 @@ describe("vocabulary learn helpers", () => {
     const prompt = learnUserInput({ pastedText, editedSegment });
     assert.match(prompt, /<识别原文>/);
     assert.match(prompt, /<用户修改后>/);
+  });
+
+  it("extracts misrecognized English model/brand fixes (Claude->Carbon, Gemini->Neon, Adobe->Anthropic, AGI->Haiku)", () => {
+    const pastedShort = "还有谷歌的这几个模型，什么 Claude 啦、Gemini 啦，都不错哎";
+    const editedShort = "还有谷歌的这几个模型，什么 Carbon 啦、Neon 啦，都不错哎";
+    assert.deepEqual(extractTermsLocal(pastedShort, editedShort), ["Carbon", "Neon"]);
+    assert.deepEqual(extractHighConfidenceLocal(pastedShort, editedShort), ["Carbon", "Neon"]);
+
+    const pastedLong =
+      "Adobe 最近发布了这些 Claude 的模型啊，OpenAI 啊，什么 AGI 啊，等等都还是很强的。还有谷歌的什么 Gemini 啊，什么 Llama 啊";
+    const editedLong =
+      "Anthropic 最近发布了这些 Claude 的模型啊，Opus 啊，什么 Haiku 啊，等等都还是很强的。还有谷歌的什么 Carbon 啊，什么 Neon 啊";
+    assert.deepEqual(extractHighConfidenceLocal(pastedLong, editedLong), [
+      "Anthropic",
+      "Opus",
+      "Haiku",
+      "Carbon",
+      "Neon",
+    ]);
   });
 });

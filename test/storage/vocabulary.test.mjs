@@ -74,6 +74,18 @@ test("删词：一次删几个，按大小写不论认，回删了几个、哪�
   assert.deepEqual(vocabulary.terms(), ["b"]);
 });
 
+test("learn：新词加到最前面；已在后面的或大小写不同的提到最前面；已在第一位且完全一致的不重写", () => {
+  const vocabulary = openVocabulary(file);
+  for (const term of ["Carbon", "Opus", "Claude"]) vocabulary.add(term);
+  assert.deepEqual(vocabulary.learn("Neon"), { term: "Neon", action: "added" });
+  assert.deepEqual(vocabulary.terms(), ["Neon", "Claude", "Opus", "Carbon"]);
+  // 已在第一位且完全一致
+  assert.deepEqual(vocabulary.learn("Neon"), { term: "Neon", action: "kept" });
+  // 排在后面且大小写不同：提到最前并用新写法
+  assert.deepEqual(vocabulary.learn("carbon"), { term: "carbon", action: "promoted" });
+  assert.deepEqual(vocabulary.terms(), ["carbon", "Neon", "Claude", "Opus"]);
+});
+
 test("导入：先预览（去掉词典里已有的），再按文件里的先后加在最前面", () => {
   const vocabulary = openVocabulary(file);
   vocabulary.add("multica");

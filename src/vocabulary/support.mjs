@@ -51,9 +51,9 @@ const termFits = (term, support) =>
 
 /**
  * 原生识别和润色的大模型：词表写进系统提示词。上限是怕提示词无限变长：每次听写都要带上它，
- * 词越多越贵、越慢，也越容易把没说的词硬套进去
+ * 词越多越贵、越慢，也越容易把没说的词硬套进去。600 词 / 6000 字可覆盖专业词库且命中 prompt cache 后首字延迟无明显变化
  */
-export const PROMPT_VOCABULARY = vocabularySupport("prompt", { maxTerms: 300, maxChars: 3_000 });
+export const PROMPT_VOCABULARY = vocabularySupport("prompt", { maxTerms: 600, maxChars: 6_000 });
 
 /**
  * 一个词占总字数上限的多少：一般的字（含常用汉字）一个算一个；表情、扩展区汉字这类基本平面以外的字，

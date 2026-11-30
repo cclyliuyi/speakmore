@@ -496,6 +496,7 @@ export default {
     secureInput: "有应用开着安全输入，部分组合键暂时用不了",
     // 只有 Windows 有：系统不把发给管理员窗口的按键交给我们
     elevatedForeground: "前台是以管理员身份运行的窗口，在它上面快捷键用不了",
+    learnedTerms: "已加入词典：{terms}",
   },
 
   tray: {

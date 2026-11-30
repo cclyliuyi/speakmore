@@ -2,6 +2,7 @@ import { createChatClient } from "../server/chat/client.mjs";
 import { normalizeContext } from "../server/context.mjs";
 import { createMeter } from "../server/refine/meter.mjs";
 import {
+  extractHighConfidenceLocal,
   extractTermsLocal,
   LEARN_SYSTEM_PROMPT,
   learnUserInput,
@@ -10,32 +11,62 @@ import {
 } from "../vocabulary/learn.mjs";
 import { normalizeTerm, termKey } from "../vocabulary/terms.mjs";
 
-// 贴字后编辑跟踪与自动词典学习（类似 Typeless 的自动记忆用户改错）：
-// 1. 只在刚刚完成语音输入粘贴（且功能开启）时短时观察聚焦的输入框（最多约 15 秒）；
-// 2. 检测到用户手动修改了刚刚贴入的那一段（例如改对了中文姓/名、英文专有名词），在用户停顿、切换窗口或回车发送后
-//    抽取修正后的完整词条，自动写进本机词典（vocabulary.json）；
-// 3. 在数据隐私模式下严格只做本机规则抽取，不发任何网络请求；在线模式下请求失败也会回落到本机抽取。
+// 贴字后编辑跟踪与自动词典学习：
+// 1. 贴入文字后按 250 / 600 / 1200ms 最多尝试 3 次读取焦点输入框基线，兼容部分应用粘贴上屏略晚的情况；
+// 2. 在 60 秒观察窗口内检测到手动修改后，用户停顿 2.5 秒、切走窗口、聊天回车发送或立刻开始下一次听写（flush）时结算；
+// 3. 在线模式下用当前模型提取完整人名与中英文专有名词；若模型过于保守返回空列表，用高置信度英文/姓氏规则补漏；
+// 4. 新词添加到词典最前面；若该词原本排在词典 20 名之后（本机转写热词窗口带不到），自动提到第 1 位并提示已更新。
 
 const DEFAULT_TIMINGS = Object.freeze({
-  initialDelayMs: 250,
+  initialDelaysMs: Object.freeze([250, 600, 1200]),
   pollIntervalMs: 900,
-  idleSettleMs: 3500,
-  noEditTimeoutMs: 10_000,
-  maxWindowMs: 15_000,
-  modelTimeoutMs: 4_000,
+  idleSettleMs: 2500,
+  noEditTimeoutMs: 30_000,
+  maxWindowMs: 60_000,
+  modelTimeoutMs: 5_000,
 });
+
+const PROMOTE_PROTECT_TOP = 20;
 
 const fullTextOf = (ctx) => `${ctx.before ?? ""}${ctx.selected ?? ""}${ctx.after ?? ""}`;
 
-function filterAgainstExisting(candidates, existingTerms) {
-  const existing = new Set(existingTerms.map((t) => termKey(normalizeTerm(t))));
+function findPastedSpan(baseline, pasted) {
+  const before = baseline.before ?? "";
+  const full = fullTextOf(baseline);
+  let idx = before.lastIndexOf(pasted);
+  const matchLen = pasted.length;
+  if (idx === -1) idx = full.lastIndexOf(pasted);
+  if (idx === -1) {
+    // 部分编辑器会把换行或连续空格合并掉；降级匹配压缩空白后的片段
+    const compact = pasted.replace(/\s+/g, " ");
+    const normFull = full.replace(/\s+/g, " ");
+    const normIdx = normFull.lastIndexOf(compact);
+    if (normIdx === -1) return null;
+    return {
+      anchorBefore: normFull.slice(0, normIdx),
+      anchorAfter: normFull.slice(normIdx + compact.length),
+      baseFull: normFull,
+      pastedNormalized: compact,
+    };
+  }
+  return {
+    anchorBefore: full.slice(0, idx),
+    anchorAfter: full.slice(idx + matchLen),
+    baseFull: full,
+    pastedNormalized: pasted,
+  };
+}
+
+function filterCandidates(candidates, topExisting) {
+  const topKeys = new Set(topExisting.map((t) => termKey(normalizeTerm(t))));
+  const seen = new Set();
   const out = [];
-  for (const term of candidates) {
-    const clean = normalizeTerm(term);
+  for (const raw of candidates) {
+    const clean = normalizeTerm(raw);
     if (!clean) continue;
     const key = termKey(clean);
-    if (existing.has(key)) continue;
-    existing.add(key);
+    if (topKeys.has(key) || seen.has(key)) continue;
+    seen.add(key);
     out.push(clean);
   }
   return out;
@@ -79,7 +110,7 @@ async function defaultGenerateGemini({ apiKey, model, systemPrompt, userPrompt, 
  * @param {() => boolean} deps.isEnabled
  * @param {() => object} deps.currentRoute
  * @param {(id: string) => { apiKey: string } | null} deps.keyOf
- * @param {{ terms(): readonly string[], add(term: string): string }} deps.vocabulary
+ * @param {{ terms(): readonly string[], add(term: string): string, learn?: (term: string) => { term: string, action: string } }} deps.vocabulary
  * @param {(call: object) => void} [deps.onCall]
  * @param {(added: string[]) => void} [deps.onLearned]
  * @param {{ info: Function, warn: Function }} deps.log
@@ -88,7 +119,7 @@ async function defaultGenerateGemini({ apiKey, model, systemPrompt, userPrompt, 
  * @param {() => number} [deps.now]
  * @param {typeof globalThis.setTimeout} [deps.setTimer]
  * @param {typeof globalThis.clearTimeout} [deps.clearTimer]
- * @param {Partial<typeof DEFAULT_TIMINGS>} [deps.timings]
+ * @param {Partial<typeof DEFAULT_TIMINGS> & { initialDelayMs?: number }} [deps.timings]
  */
 export function createEditTracker({
   readContext,
@@ -106,38 +137,80 @@ export function createEditTracker({
   clearTimer = globalThis.clearTimeout,
   timings = {},
 }) {
-  const cfg = { ...DEFAULT_TIMINGS, ...timings };
+  const initialDelays =
+    Array.isArray(timings.initialDelaysMs) && timings.initialDelaysMs.length > 0
+      ? timings.initialDelaysMs
+      : typeof timings.initialDelayMs === "number"
+        ? [timings.initialDelayMs]
+        : DEFAULT_TIMINGS.initialDelaysMs;
+  const cfg = { ...DEFAULT_TIMINGS, ...timings, initialDelaysMs: initialDelays };
+
   let active = null;
+  const inFlightSettles = new Set();
+
+  function stopPolling(session) {
+    session.polling = false;
+    if (session.timer !== null) {
+      clearTimer(session.timer);
+      session.timer = null;
+    }
+  }
 
   function cancel(reason = "cancelled") {
-    if (!active) return;
-    active.aborted = true;
-    if (active.timer !== null) {
-      clearTimer(active.timer);
-      active.timer = null;
+    if (active) {
+      active.aborted = true;
+      stopPolling(active);
+      active.abortController.abort(new Error(reason));
+      active = null;
     }
-    active.abortController.abort(new Error(reason));
+    for (const controller of inFlightSettles) controller.abort(new Error(reason));
+    inFlightSettles.clear();
+  }
+
+  /**
+   * 马上结束当前轮询：如果用户已经改过文字（比如改完直接按热键开始下一句），不丢弃改动，转到后台完成抽取；
+   * 还没改过字则静默结束。
+   */
+  function flush(reason = "flushed") {
+    const session = active;
+    if (!session) return;
     active = null;
+    stopPolling(session);
+    if (session.aborted) return;
+    if (!session.dirty || !session.snapshot) {
+      session.aborted = true;
+      session.abortController.abort(new Error(reason));
+      return;
+    }
+    const controller = new AbortController();
+    inFlightSettles.add(controller);
+    void settle({ ...session.snapshot, signal: controller.signal })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
+          log.warn("edit_tracker_flush_failed", { reason, error: String(error?.message ?? error) });
+        }
+      })
+      .finally(() => inFlightSettles.delete(controller));
   }
 
   const sleep = (ms, session) =>
     new Promise((resolve) => {
-      if (session.aborted) {
+      if (session.aborted || !session.polling) {
         resolve(false);
         return;
       }
       session.timer = setTimer(() => {
         session.timer = null;
-        resolve(!session.aborted);
+        resolve(!session.aborted && session.polling);
       }, ms);
     });
 
-  async function extractWithRoute({ pastedText, editedSegment, existingTerms, signal }) {
+  async function extractWithRoute({ pastedText, editedSegment, topProtected, signal }) {
     const route = currentRoute?.();
     if (!route || route.mode === "private") {
       return {
-        terms: filterAgainstExisting(extractTermsLocal(pastedText, editedSegment), existingTerms),
-        usedModel: false,
+        terms: filterCandidates(extractTermsLocal(pastedText, editedSegment), topProtected),
+        source: "local",
       };
     }
 
@@ -195,10 +268,12 @@ export function createEditTracker({
       }
 
       if (rawText) {
-        return {
-          terms: parseLearnedTerms(rawText, { pastedText, editedSegment, existingTerms }),
-          usedModel: true,
-        };
+        const modelTerms = parseLearnedTerms(rawText, { pastedText, editedSegment, existingTerms: topProtected });
+        if (modelTerms.length > 0) return { terms: modelTerms, source: "model" };
+        // 模型过于保守漏提了明确改错的英文词/姓名时，用高置信度规则补漏
+        const rescued = filterCandidates(extractHighConfidenceLocal(pastedText, editedSegment), topProtected);
+        if (rescued.length > 0) return { terms: rescued, source: "fallback" };
+        return { terms: [], source: "model" };
       }
     } catch (error) {
       if (!signal.aborted) {
@@ -207,13 +282,13 @@ export function createEditTracker({
     }
 
     return {
-      terms: filterAgainstExisting(extractTermsLocal(pastedText, editedSegment), existingTerms),
-      usedModel: false,
+      terms: filterCandidates(extractTermsLocal(pastedText, editedSegment), topProtected),
+      source: "local",
     };
   }
 
-  async function settle({ pasted, anchorBefore, anchorAfter, latestCurrentText, session }) {
-    if (session.aborted) return;
+  async function settle({ audioId, pasted, anchorBefore, anchorAfter, latestCurrentText, signal, reason }) {
+    if (signal.aborted) return;
     const loc = locateEditedSegment(anchorBefore, pasted, latestCurrentText, anchorAfter);
     if (!loc) return;
 
@@ -225,93 +300,130 @@ export function createEditTracker({
       return;
     }
 
-    const { terms, usedModel } = await extractWithRoute({
+    const topProtected = existingTerms.slice(0, PROMOTE_PROTECT_TOP);
+    const { terms, source } = await extractWithRoute({
       pastedText: loc.pastedText,
       editedSegment: loc.editedSegment,
-      existingTerms,
-      signal: session.abortController.signal,
+      topProtected,
+      signal,
     });
-    if (session.aborted || terms.length === 0) return;
+    log.info("edit_tracker_settled", {
+      audio_id: audioId,
+      reason,
+      candidates: terms.length,
+      source,
+    });
+    if (signal.aborted || terms.length === 0) return;
 
-    const added = [];
-    // add() 会把新词放在最前面；倒序添加使列表里的先后顺序与识别顺序一致
+    const changed = [];
+    // add/learn 会把新词放到最前面；倒序处理使词典顶部的排列与句中出现顺序一致
     for (const term of [...terms].reverse()) {
       try {
-        const stored = vocabulary.add(term);
-        added.unshift(stored);
+        if (typeof vocabulary.learn === "function") {
+          const res = vocabulary.learn(term);
+          if (res.action === "added" || res.action === "promoted") changed.unshift(res.term);
+        } else {
+          changed.unshift(vocabulary.add(term));
+        }
       } catch (error) {
         log.warn("auto_learn_add_skipped", { reason: error?.problem?.key ?? error?.code ?? error?.name });
       }
     }
-    if (added.length > 0) {
-      // 日志只记数量与方式，绝不记学到的具体词条
-      log.info("vocabulary_learned", { count: added.length, source: usedModel ? "model" : "local" });
-      onLearned(added);
+    if (changed.length > 0) {
+      // 日志只记数量与来源，绝不记具体词条
+      log.info("vocabulary_learned", { count: changed.length, source });
+      onLearned(changed);
     }
+  }
+
+  async function acquireBaseline(session, pasted) {
+    let prevDelay = 0;
+    for (let attempt = 0; attempt < cfg.initialDelaysMs.length; attempt += 1) {
+      const targetAt = cfg.initialDelaysMs[attempt];
+      const waitMs = Math.max(0, targetAt - prevDelay);
+      prevDelay = targetAt;
+      if (!(await sleep(waitMs, session))) return null;
+
+      const rawBase = await readContext();
+      const baseline = normalizeContext(rawBase);
+      if (session.aborted || !session.polling) return null;
+      if (!baseline) continue;
+
+      const matched = findPastedSpan(baseline, pasted);
+      if (matched) return { baseline, ...matched };
+    }
+    log.info("edit_tracker_baseline_missed", {
+      audio_id: session.audioId,
+      attempts: cfg.initialDelaysMs.length,
+      text_length: pasted.length,
+    });
+    return null;
   }
 
   async function runSession(session, pastedText) {
     try {
-      const ok = await sleep(cfg.initialDelayMs, session);
-      if (!ok) return;
-
-      const rawBase = await readContext();
-      const baseline = normalizeContext(rawBase);
-      if (session.aborted || !baseline) return;
-
       const pasted = pastedText.replace(/\r\n?/g, "\n").trim();
-      const baseFull = fullTextOf(baseline);
-      // 必须能在贴字后的聚焦文本框里找到本次贴入的内容，找不到则说明应用不支持 UIA 读字或已发送，静默结束
-      let idx = (baseline.before ?? "").lastIndexOf(pasted);
-      if (idx === -1) idx = baseFull.lastIndexOf(pasted);
-      if (idx === -1) return;
+      const base = await acquireBaseline(session, pasted);
+      if (!base) return;
 
-      const anchorBefore = baseFull.slice(0, idx);
-      const anchorAfter = baseFull.slice(idx + pasted.length);
+      const { baseline, anchorBefore, anchorAfter, baseFull, pastedNormalized } = base;
       const startedAt = now();
-      let dirty = false;
       let lastEditAt = startedAt;
       let lastSeenFull = baseFull;
-      let latestEditedFull = baseFull;
 
-      while (!session.aborted) {
-        const woke = await sleep(cfg.pollIntervalMs, session);
-        if (!woke) return;
+      const snapshotFor = (latestCurrentText, reason) => ({
+        audioId: session.audioId,
+        pasted: pastedNormalized,
+        anchorBefore,
+        anchorAfter,
+        latestCurrentText,
+        reason,
+      });
+
+      while (!session.aborted && session.polling) {
+        if (!(await sleep(cfg.pollIntervalMs, session))) return;
 
         const rawCtx = await readContext();
         const ctx = normalizeContext(rawCtx);
-        if (session.aborted) return;
+        if (session.aborted || !session.polling) return;
 
-        // 切换到了别的窗口或应用：若已编辑则立即结算，否则安静退出
+        // 切走窗口或应用：如果用户刚才改过，立即按最后一版改动结算
         if (!ctx || ctx.app !== baseline.app || ctx.title !== baseline.title) {
-          if (dirty) {
-            await settle({ pasted, anchorBefore, anchorAfter, latestCurrentText: latestEditedFull, session });
+          if (session.dirty && session.snapshot) {
+            await settle({ ...session.snapshot, reason: "window_switched", signal: session.abortController.signal });
           }
           return;
         }
 
         const currentFull = fullTextOf(ctx);
-        // 聊天框改完错直接回车发送（输入框瞬间清空）：立即按清空前那份改动学习
-        if (dirty && currentFull.trim() === "") {
-          await settle({ pasted, anchorBefore, anchorAfter, latestCurrentText: latestEditedFull, session });
+        // 聊天软件改完直接回车发送，输入框瞬间清空
+        if (session.dirty && currentFull.trim() === "" && session.snapshot) {
+          await settle({ ...session.snapshot, reason: "field_cleared", signal: session.abortController.signal });
           return;
         }
 
         const elapsed = now() - startedAt;
         if (currentFull !== lastSeenFull) {
           lastSeenFull = currentFull;
-          if (locateEditedSegment(anchorBefore, pasted, currentFull, anchorAfter)) {
-            dirty = true;
+          if (locateEditedSegment(anchorBefore, pastedNormalized, currentFull, anchorAfter)) {
+            session.dirty = true;
             lastEditAt = now();
-            latestEditedFull = currentFull;
+            session.snapshot = snapshotFor(currentFull, "idle");
           }
         }
 
-        if (dirty && (now() - lastEditAt >= cfg.idleSettleMs || elapsed >= cfg.maxWindowMs)) {
-          await settle({ pasted, anchorBefore, anchorAfter, latestCurrentText: latestEditedFull, session });
+        if (session.dirty && session.snapshot) {
+          if (now() - lastEditAt >= cfg.idleSettleMs) {
+            await settle({ ...session.snapshot, reason: "idle", signal: session.abortController.signal });
+            return;
+          }
+          if (elapsed >= cfg.maxWindowMs) {
+            await settle({ ...session.snapshot, reason: "max_window", signal: session.abortController.signal });
+            return;
+          }
+        } else if (elapsed >= cfg.noEditTimeoutMs) {
           return;
         }
-        if (!dirty && elapsed >= cfg.noEditTimeoutMs) return;
       }
     } catch (error) {
       if (!session.aborted) {
@@ -323,9 +435,9 @@ export function createEditTracker({
   }
 
   return {
-    /** 开始跟踪刚刚贴进输入框的文字；前一次未结束的跟踪立即取消。 */
+    /** 开始跟踪刚刚贴进输入框的文字；如果前一次已经修改过还没结算，先刷入后台结算。 */
     track({ audioId = null, text }) {
-      cancel("new_session");
+      flush("superseded");
       if (!isEnabled()) return;
       const clean = String(text ?? "").trim();
       if (clean.length < 2 || clean.length > 600) return;
@@ -333,6 +445,9 @@ export function createEditTracker({
       const session = {
         audioId,
         aborted: false,
+        polling: true,
+        dirty: false,
+        snapshot: null,
         abortController: new AbortController(),
         timer: null,
       };
@@ -340,9 +455,10 @@ export function createEditTracker({
       void runSession(session, clean);
     },
 
+    flush,
     cancel,
 
-    /** 仅测试用：判断当前是否仍在观察中 */
+    /** 仅测试用：判断当前是否仍在轮询观察中 */
     isActive: () => active !== null,
   };
 }

@@ -947,7 +947,7 @@ async function main() {
     lookup: ({ event, fields }) => {
       log.info("key_event", fields);
       if (event.event === "binding" && event.down) {
-        editTracker.cancel("lookup");
+        editTracker.flush("lookup");
         lookup.press();
       }
     },
@@ -972,7 +972,7 @@ async function main() {
   /** 录音会话的动作（语音输入、语音翻译）：交给悬浮条开始、结束、升级 */
   function onSessionKey({ event, action, fields, input }) {
     log.info("key_event", fields);
-    if (event.event === "binding" && event.down) editTracker.cancel("new_dictation");
+    if (event.event === "binding" && event.down) editTracker.flush("new_dictation");
     const blocker = summarizeSetup(currentSetup()).blocker ?? featureProblem(action);
     // 升级到另一个说话的功能（按着右⌥又按了空格）：带上是哪个，悬浮条把这一次直接换过去。
     // 升级到的做不了（离线方式下的语音翻译）就不带：这一次作废，紧跟着它自己的按下会说为什么
@@ -1155,8 +1155,10 @@ async function main() {
       history.addCall(call);
       historyChanged();
     },
-    onLearned: () => {
+    onLearned: (terms) => {
       hubWindow?.webContents.send("vocabulary:changed");
+      const preview = terms.slice(0, 3).join(locale.startsWith("zh") ? "、" : ", ");
+      notify(msg("bar.learnedTerms", { terms: preview }));
     },
     log,
   });
