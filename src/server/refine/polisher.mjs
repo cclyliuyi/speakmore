@@ -57,7 +57,7 @@ export function createPolisher({
      * @returns {Promise<{ text: string, source: string | null }>} 任务收好的成品；原文是空的、
      *   或者模型判断没有要输入的内容时 text 是空字符串
      */
-    async polish(transcript, { task, signal, audioId = null, vocabulary = [], context = null }) {
+    async polish(transcript, { task, signal, audioId = null, vocabulary = [], context = null, corrections = [] }) {
       // 没转出字（静音、只有噪声）就不必花这一次请求
       if (transcript.trim() === "") return { text: "", source: null };
       const terms = fitTerms(vocabulary, PROMPT_VOCABULARY);
@@ -68,7 +68,7 @@ export function createPolisher({
         const reply = await metered("dictation", audioId, () =>
           client.complete({
             system: task.polish.system(terms),
-            user: task.polish.input(transcript, context),
+            user: task.polish.input(transcript, context, corrections),
             signal: withTimeout(signal),
           }),
         );

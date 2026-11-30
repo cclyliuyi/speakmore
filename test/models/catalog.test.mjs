@@ -241,15 +241,24 @@ test("下载源：默认国内源（魔搭）在前，原始地址垫后；选�
   assert.deepEqual(downloadUrls(model, file), [cn, hf, mirror]);
   assert.deepEqual(downloadUrls(model, file, "original"), [hf, mirror, cn]);
   assert.throws(() => downloadUrls(model, file, "ftp"), /ftp.*cn \/ original/);
+
+  const qwen17 = findModel("qwen3-asr-1.7b-q8");
+  const q17File = qwen17.files.gguf;
+  const q17Mirror = `https://hf-mirror.com/${qwen17.origin.repo}/resolve/${qwen17.origin.revision}/${q17File.path}`;
+  const q17Hf = `https://huggingface.co/${qwen17.origin.repo}/resolve/${qwen17.origin.revision}/${q17File.path}`;
+  assert.deepEqual(downloadUrls(qwen17, q17File), [q17Mirror, q17Hf]);
+  assert.deepEqual(downloadUrls(qwen17, q17File, "original"), [q17Hf, q17Mirror]);
 });
 
-test("每个模型都钉在魔搭的一次提交上（sync-models.mjs 传完报出来的），原始地址也钉在一次提交上", () => {
+test("有魔搭镜像的模型都钉在魔搭的一次提交上，原始地址也都钉在一次提交上", () => {
   for (const model of MODELS) {
-    assert.match(
-      model.mirror.revision,
-      /^[0-9a-f]{40}$/,
-      `${model.id} 的 mirror.revision 还没填：跑 sync-models 传到魔搭`,
-    );
+    if (model.mirror !== null) {
+      assert.match(
+        model.mirror.revision,
+        /^[0-9a-f]{40}$/,
+        `${model.id} 的 mirror.revision 还没填：跑 sync-models 传到魔搭`,
+      );
+    }
     assert.match(model.origin.revision, /^[0-9a-f]{40}$/, model.id);
   }
 });

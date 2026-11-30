@@ -233,3 +233,35 @@ test("预览也按这一次的字形收尾：要繁体时条上不会先出现�
   // 没给任务（或者要的是简体）就照转写原样交出
   assert.deepEqual(await refiner.preview(Buffer.from("webm"), { mimeType: "audio/webm" }), { text: "设置" });
 });
+
+test("两跳路由：仅第一跳按上下文和纠错目标词动态排序热词，第二跳保持原词典顺序与纠错映射以保缓存", async () => {
+  const { seen, decode, transcriber, polisher } = parts({ transcript: "K metal 跟章伟确认" });
+  const refiner = createLocalRefiner({ transcriber, polisher, log: recordingLog(), decode });
+  const pinned = Array.from({ length: 20 }, (_, i) => `Pinned${i}`);
+  const padding = Array.from({ length: 120 }, (_, i) => `x${String(i).padStart(3, "0")}`);
+  const vocabulary = [...pinned, ...padding, "Anthropic", "Kymeta", "张伟"];
+  const corrections = [
+    { from: "K metal", to: "Kymeta" },
+    { from: "章伟", to: "张伟" },
+  ];
+
+  await refiner.refine(Buffer.from("x"), {
+    task: DICTATION,
+    mimeType: "audio/webm",
+    audioId: "a-route",
+    vocabulary,
+    context: { app: "Code.exe", title: "Anthropic 评测" },
+    corrections,
+  });
+
+  // 第一跳把命中的上下文词和纠错目标词提至 pinned 之后、padding 之前
+  const firstHopTop = seen.transcribeOptions.vocabulary.slice(0, 26);
+  assert.deepEqual(firstHopTop.slice(0, 20), pinned);
+  assert.ok(firstHopTop.includes("Anthropic"));
+  assert.ok(firstHopTop.includes("Kymeta"));
+  assert.ok(firstHopTop.includes("张伟"));
+
+  // 第二跳必须保留原始 vocabulary 顺序，避免打碎大模型 system prompt cache，同时传入 corrections
+  assert.deepEqual(seen.polished[0].options.vocabulary, vocabulary);
+  assert.deepEqual(seen.polished[0].options.corrections, corrections);
+});

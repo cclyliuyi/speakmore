@@ -1,4 +1,5 @@
 import { msg, problemOf } from "../../i18n/index.mjs";
+import { rankVocabularyForContext } from "../../vocabulary/rank.mjs";
 import { SPEECH_SAMPLE_RATE } from "../audio/pcm.mjs";
 import { toSpeech } from "../audio/transcode.mjs";
 import { ModelError } from "../providers/errors.mjs";
@@ -89,7 +90,7 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
      *   task：这一次的任务（../tasks 的 bind 回的）
      * @returns {Promise<{ text: string, source: string | null }>} 任务收好的成品
      */
-    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [], context = null }) {
+    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [], context = null, corrections = [] }) {
       const startedAt = performance.now();
       let samples;
       try {
@@ -98,9 +99,21 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
         throw failed(error?.problem ?? msg("local.undecodable", { reason: problemOf(error) }), error);
       }
       const decodedAt = performance.now();
+      // 仅对第一跳（受限热词窗口）按光标上下文及历史纠错目标词动态排序；
+      // 第二跳整理大模型仍沿用原词典顺序以保证提示词前缀稳定、命中 prompt cache。
+      const rankedVocabulary =
+        vocabulary.length > 0 && (context !== null || corrections.length > 0)
+          ? rankVocabularyForContext(vocabulary, context, {
+              correctionTargets: corrections.map((pair) => pair.to),
+            })
+          : vocabulary;
       let transcript;
       try {
-        ({ text: transcript } = await transcriber.transcribe(samples, { signal, audioId, vocabulary }));
+        ({ text: transcript } = await transcriber.transcribe(samples, {
+          signal,
+          audioId,
+          vocabulary: rankedVocabulary,
+        }));
       } catch (error) {
         // 云端转写已经分好类了（key 不对、暂时够不着……），原样往上交
         if (error instanceof ModelError) throw error;
@@ -130,6 +143,7 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
         audioId,
         vocabulary,
         ...(context === null ? {} : { context }),
+        ...(corrections.length > 0 ? { corrections } : {}),
       });
       // 只记长度和耗时：原文和成品都是用户说的话
       log.info("local_refined", {

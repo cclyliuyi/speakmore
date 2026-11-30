@@ -1,3 +1,4 @@
+import { formatCorrectionsBlock } from "../../../storage/corrections.mjs";
 import { formatContextBlock } from "../../context.mjs";
 
 // 给模型的系统提示词。原版的提示词在服务端，逆向看不到，这一份是自己写的，
@@ -21,13 +22,13 @@ export const NO_SPEECH_MARK = "<无人声>";
 export const TASK_REMINDER = "把上面这段录音整理成成品文字，只输出成品。";
 
 /**
- * 带上光标上下文的提醒语（只放在用户消息里，不动 system prompt，保住 prompt cache）。
- * 没有上下文时与 TASK_REMINDER 一字不差。
+ * 带上光标上下文与历史易错映射的提醒语（只放在用户消息里，不动 system prompt，保住 prompt cache）。
+ * 两者均为空时与 TASK_REMINDER 一字不差。
  */
-export function nativeReminder(context = null) {
-  const block = formatContextBlock(context);
-  if (!block) return TASK_REMINDER;
-  return `${block}\n\n上面是用户当前光标所在的上下文（仅供参考，帮助判断专业术语、人名、语气和衔接；不能复述或输出上下文里已有的文字）。\n${TASK_REMINDER}`;
+export function nativeReminder(context = null, corrections = []) {
+  const blocks = [formatContextBlock(context), formatCorrectionsBlock(corrections)].filter(Boolean);
+  if (blocks.length === 0) return TASK_REMINDER;
+  return `${blocks.join("\n\n")}\n\n上面是用户当前光标上下文及历史易错映射（仅供参考，帮助判断专业术语、人名、语气和纠偏；不能复述或输出上下文里已有的文字）。\n${TASK_REMINDER}`;
 }
 
 export const SYSTEM_PROMPT = `你是语音输入法的整理引擎。用户对着麦克风口述，你听完后写出他**想打出来的那段字**，输出会被原样粘贴进输入框。

@@ -271,4 +271,61 @@ describe("edit tracker", () => {
     assert.deepEqual(vocab.terms(), []);
     assert.equal(tracker.isActive(), false);
   });
+
+  it("records aligned mistake-to-target pairs into corrections store when learning edited terms", async () => {
+    let stage = 0;
+    const vocab = makeMemoryVocab(["OpenAI"]);
+    const recordedPairs = [];
+    const corrections = {
+      record(from, to) {
+        recordedPairs.push({ from, to });
+        return true;
+      },
+    };
+
+    const tracker = createEditTracker({
+      readContext: async () => {
+        stage += 1;
+        return stage <= 2
+          ? { app: "Code.exe", title: "方案", before: "请章伟看一下 K metal 方案" }
+          : { app: "Code.exe", title: "方案", before: "请张伟看一下 Kymeta 方案" };
+      },
+      isEnabled: () => true,
+      currentRoute: () => ({ mode: "local", polish: { vendor: "deepseek", model: "deepseek-flash" } }),
+      keyOf: () => ({ apiKey: "sk-test" }),
+      vocabulary: vocab,
+      corrections,
+      log: quiet,
+      createChat: async () => ({
+        endpoint: { id: "deepseek", name: "DeepSeek" },
+        client: {
+          async complete() {
+            return {
+              text: '["张伟", "Kymeta"]',
+              problem: null,
+              usage: {
+                model: "deepseek-flash",
+                inputTokens: 20,
+                audioTokens: 0,
+                cachedTokens: 0,
+                outputTokens: 6,
+                thinkingTokens: 0,
+                costUsd: 0,
+              },
+            };
+          },
+        },
+      }),
+      timings: FAST,
+    });
+
+    tracker.track({ audioId: "corr-1", text: "请章伟看一下 K metal 方案" });
+    await new Promise((r) => setTimeout(r, 120));
+
+    assert.deepEqual(vocab.terms(), ["张伟", "Kymeta", "OpenAI"]);
+    assert.deepEqual(recordedPairs, [
+      { from: "章伟", to: "张伟" },
+      { from: "K metal", to: "Kymeta" },
+    ]);
+  });
 });

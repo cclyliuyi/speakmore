@@ -497,3 +497,128 @@ export function parseLearnedTerms(rawOutput, { pastedText, editedSegment, existi
 
   return results;
 }
+
+/**
+ * 把学到的“改后正确词”反向对齐回“识别原文里的误识别片段”，生成 { from, to } 易错映射对。
+ * @param {string} pastedText 识别出来的原文
+ * @param {string} editedSegment 用户改对后的对应片段
+ * @param {readonly string[]} learnedTerms 本次学到的正确词列表
+ * @returns {{ from: string, to: string }[]}
+ */
+export function alignCorrectionPairs(pastedText, editedSegment, learnedTerms) {
+  const pasted = normalizeLineEndings(pastedText).trim();
+  const edited = normalizeLineEndings(editedSegment).trim();
+  if (!pasted || !edited || !Array.isArray(learnedTerms) || learnedTerms.length === 0) return [];
+
+  const a = [...pasted];
+  const b = [...edited];
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+  for (let i = m - 1; i >= 0; i -= 1) {
+    for (let j = n - 1; j >= 0; j -= 1) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+
+  // 把 edited 下标对齐到 pasted 下标区间：b[j] 落在替换区间时，取前后最近相等字符夹出的 pasted 区间
+  const spans = [];
+  let i = 0;
+  let j = 0;
+  let cur = null;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      if (cur) {
+        spans.push(cur);
+        cur = null;
+      }
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      cur ??= { aStart: i, aEnd: i, bStart: j, bEnd: j };
+      i += 1;
+      cur.aEnd = i;
+    } else {
+      cur ??= { aStart: i, aEnd: i, bStart: j, bEnd: j };
+      j += 1;
+      cur.bEnd = j;
+    }
+  }
+  if (i < m || j < n) {
+    cur ??= { aStart: i, aEnd: i, bStart: j, bEnd: j };
+    cur.aEnd = m;
+    cur.bEnd = n;
+    spans.push(cur);
+  } else if (cur) {
+    spans.push(cur);
+  }
+
+  // 对英文/技术词，只向两侧延展连续技术字符；中间可保留已跨过的单个空格拆词（如 "K metal" → "Kymeta"）
+  const expandTechEdges = (start, end) => {
+    let left = start;
+    let right = end;
+    while (left > 0 && TECH_CHAR.test(a[left - 1])) left -= 1;
+    while (right < m && TECH_CHAR.test(a[right])) right += 1;
+    return normalizeTerm(a.slice(left, right).join(""));
+  };
+
+  // 纯中文且对齐窗口不足 2 字时，才按标点/边界字延展，避免把"联系章伟"整体吞入
+  const expandHanEdges = (start, end, targetLen) => {
+    let left = start;
+    let right = end;
+    const cap = Math.max(2, Math.min(6, targetLen + 1));
+    while (left > 0 && HAN_CHAR.test(a[left - 1]) && !CJK_BOUNDARY_CHARS.has(a[left - 1]) && right - left < cap) {
+      left -= 1;
+    }
+    while (right < m && HAN_CHAR.test(a[right]) && !CJK_BOUNDARY_CHARS.has(a[right]) && right - left < cap) {
+      right += 1;
+    }
+    return normalizeTerm(a.slice(left, right).join(""));
+  };
+
+  const pairs = [];
+  const seenFrom = new Set();
+
+  for (const rawTo of learnedTerms) {
+    const to = validCandidateTerm(rawTo, pasted);
+    if (!to) continue;
+    const toChars = [...to];
+    const bPos = edited.indexOf(to);
+    if (bPos === -1) continue;
+    // 转成码点下标
+    const bStartIdx = [...edited.slice(0, bPos)].length;
+    const bEndIdx = bStartIdx + toChars.length;
+
+    const overlapping = spans.filter((s) => s.bEnd > bStartIdx && s.bStart < bEndIdx);
+    if (overlapping.length === 0) continue;
+
+    const first = overlapping[0];
+    const last = overlapping[overlapping.length - 1];
+    // 将候选词两端未被改写、直接沿用原文的相等前/后缀一并夹回源跨度（如 "章伟" → "张伟"）
+    const prefixMatch = first.bStart > bStartIdx ? first.bStart - bStartIdx : 0;
+    const suffixMatch = last.bEnd < bEndIdx ? bEndIdx - last.bEnd : 0;
+    const aStart = Math.max(0, first.aStart - prefixMatch);
+    const aEnd = Math.min(m, last.aEnd + suffixMatch);
+
+    const hasTech = toChars.some((ch) => TECH_CHAR.test(ch));
+    let from = hasTech ? expandTechEdges(aStart, aEnd) : normalizeTerm(a.slice(aStart, aEnd).join(""));
+
+    if (!from || termLength(from) < 2) {
+      from = hasTech ? expandTechEdges(aStart, aEnd) : expandHanEdges(aStart, aEnd, toChars.length);
+    }
+
+    if (!from) continue;
+    const fromLen = termLength(from);
+    if (fromLen < 2 || fromLen > MAX_LEARNED_LENGTH) continue;
+    if (ONLY_DIGITS_OR_PUNCT.test(from)) continue;
+    if (isAllHan(from) && fromLen < 2) continue;
+    if (!pasted.includes(from)) continue;
+    if (termKey(from) === termKey(to)) continue;
+    const key = termKey(from);
+    if (seenFrom.has(key)) continue;
+    seenFrom.add(key);
+    pairs.push({ from, to });
+  }
+
+  return pairs;
+}

@@ -99,9 +99,9 @@ All three start from Right ⌥ (Right Alt on Windows): on its own for voice inpu
 ## 🚀 Installation
 
 <p align="center">
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.22.1/SpeakMore-arm64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Apple%20silicon-111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac with Apple silicon" /></a>
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.22.1/SpeakMore-x64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Intel Mac" /></a>
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.22.1/SpeakMore-Setup-x64.exe"><img src="https://img.shields.io/badge/Download-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.23.0/SpeakMore-arm64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Apple%20silicon-111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac with Apple silicon" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.23.0/SpeakMore-x64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Intel Mac" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.23.0/SpeakMore-Setup-x64.exe"><img src="https://img.shields.io/badge/Download-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
 </p>
 
 **macOS**
@@ -199,7 +199,8 @@ Open the main window from the menu bar icon or the Dock. The four pages are on t
 **Dictionary**
 
 - Add the names, products and terms you say often, and voice input and voice translation spell them as written; selection translation does not use the dictionary.
-- When you manually fix a misrecognized name or proper noun right after pasting, it is automatically learned into your local dictionary.
+- When you manually fix a misrecognized name or proper noun right after pasting, it is automatically learned and the mistake-to-target mapping is saved locally.
+- On-device transcription dynamically prioritizes hotwords matching the cursor context and prior corrections within each model's hotword budget.
 - Import a one-column CSV or a one-word-per-line text file; existing words are skipped.
 - The dictionary is stored on this device only and sent with each request to the chosen model; in Offline mode it never leaves the device. The dictionary page lists the models that support it.
 
@@ -346,7 +347,7 @@ The **Engine** page has two sections: voice input and voice translation share th
 
 ## 💻 Hardware freedom
 
-- On-device models handle the transcription step: voice input in Offline mode, and transcription for both voice input and voice translation in Hybrid mode, can run on this machine.
+- On-device models handle the transcription step: voice input in Offline mode, and transcription for both voice input and voice translation in Hybrid mode, can run on this machine; alongside the default Qwen3-ASR 0.6B, you can also select Qwen3-ASR 1.7B on the Engine page.
 - The same on-device models run on every supported device.
 - An available graphics card is used first.
 - Without a usable graphics card, SpeakMore falls back to the CPU automatically.

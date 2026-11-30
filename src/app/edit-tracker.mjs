@@ -2,6 +2,7 @@ import { createChatClient } from "../server/chat/client.mjs";
 import { normalizeContext } from "../server/context.mjs";
 import { createMeter } from "../server/refine/meter.mjs";
 import {
+  alignCorrectionPairs,
   extractHighConfidenceLocal,
   extractTermsLocal,
   LEARN_SYSTEM_PROMPT,
@@ -111,6 +112,7 @@ async function defaultGenerateGemini({ apiKey, model, systemPrompt, userPrompt, 
  * @param {() => object} deps.currentRoute
  * @param {(id: string) => { apiKey: string } | null} deps.keyOf
  * @param {{ terms(): readonly string[], add(term: string): string, learn?: (term: string) => { term: string, action: string } }} deps.vocabulary
+ * @param {{ record(from: string, to: string): object | null } | null} [deps.corrections]
  * @param {(call: object) => void} [deps.onCall]
  * @param {(added: string[]) => void} [deps.onLearned]
  * @param {{ info: Function, warn: Function }} deps.log
@@ -127,6 +129,7 @@ export function createEditTracker({
   currentRoute,
   keyOf,
   vocabulary,
+  corrections = null,
   onCall = () => {},
   onLearned = () => {},
   log,
@@ -330,8 +333,19 @@ export function createEditTracker({
       }
     }
     if (changed.length > 0) {
+      let pairsRecorded = 0;
+      if (corrections && typeof corrections.record === "function") {
+        const pairs = alignCorrectionPairs(loc.pastedText, loc.editedSegment, changed);
+        for (const { from, to } of pairs) {
+          try {
+            if (corrections.record(from, to)) pairsRecorded += 1;
+          } catch (error) {
+            log.warn("auto_learn_pair_skipped", { reason: error?.problem?.key ?? error?.code ?? error?.name });
+          }
+        }
+      }
       // 日志只记数量与来源，绝不记具体词条
-      log.info("vocabulary_learned", { count: changed.length, source });
+      log.info("vocabulary_learned", { count: changed.length, pairs: pairsRecorded, source });
       onLearned(changed);
     }
   }

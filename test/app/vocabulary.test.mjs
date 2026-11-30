@@ -25,6 +25,13 @@ test("支持的模型：原生识别、润色都是写进提示词（全部模�
     maxTermChars: null,
     maxTermWords: null,
   });
+  assert.deepEqual(byName["local/Qwen3-ASR 1.7B (Q8_0)"].vocabulary, {
+    kind: "hotwords",
+    maxTerms: null,
+    maxChars: 1200,
+    maxTermChars: null,
+    maxTermWords: null,
+  });
   assert.equal(byName["local/SenseVoice Small (Q8_0)"].vocabulary, null);
   assert.deepEqual(byName["zhipu/GLM-ASR-2512"].vocabulary, {
     kind: "hotwords",

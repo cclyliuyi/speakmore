@@ -30,6 +30,7 @@ const releaseAfterMs = (memory) => (memory === "resident" ? null : Number.parseI
  * @param {string} [options.localModelMemory] 本地模型常驻（resident），还是开口时装载、空闲多久后释放（1m、5m、10m、30m），
  *   设置里的 localModelMemory，换了调 setLocalModelMemory
  * @param {() => readonly string[]} [options.vocabulary] 用户的词典（storage/vocabulary.mjs 的 terms），服务端每次听写读一次
+ * @param {() => readonly object[]} [options.corrections] 用户的易错映射（storage/corrections.mjs 的 list），服务端每次听写读一次
  * @param {boolean} [options.livePreview] 录音时在悬浮条上显示暂定文字（设置里的 livePreview），换了调 setLivePreview
  * @param {typeof createModeRefiner} [options.createRefiner] 测试时换成假的
  * @param {typeof startTranscriber} [options.startLocal] 测试时换成假的
@@ -44,6 +45,7 @@ export async function startService({
   acceleration: initialAcceleration = "auto",
   localModelMemory = "resident",
   vocabulary = () => [],
+  corrections = () => [],
   livePreview: initialLivePreview = true,
   createRefiner = createModeRefiner,
   startLocal = startTranscriber,
@@ -222,6 +224,7 @@ export async function startService({
     port: 0,
     log,
     vocabulary,
+    corrections,
     // 页面的每条消息都算动静：录音时每三秒一块音频，比最短的一分钟空闲短得多；取消了就不再有消息，到点自然释放
     onActivity: () => restartIdleTimer(),
     refiner: {

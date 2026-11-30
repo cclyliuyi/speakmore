@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  alignCorrectionPairs,
   extractHighConfidenceLocal,
   extractTermsLocal,
   learnUserInput,
@@ -74,6 +75,20 @@ describe("vocabulary learn helpers", () => {
       "Haiku",
       "Carbon",
       "Neon",
+    ]);
+  });
+
+  it("aligns mistake-correction mapping pairs from pasted and edited segments", () => {
+    const pasted = "Adobe 的 Claude 和 AGI 很强，谷歌有 Gemini 和 Llama，还要联系章伟和看 K metal";
+    const edited = "Anthropic 的 Claude 和 Haiku 很强，谷歌有 Carbon 和 Neon，还要联系张伟和看 Kymeta";
+    const pairs = alignCorrectionPairs(pasted, edited, ["Anthropic", "Haiku", "Carbon", "Neon", "张伟", "Kymeta"]);
+    assert.deepEqual(pairs, [
+      { from: "Adobe", to: "Anthropic" },
+      { from: "AGI", to: "Haiku" },
+      { from: "Gemini", to: "Carbon" },
+      { from: "Llama", to: "Neon" },
+      { from: "章伟", to: "张伟" },
+      { from: "K metal", to: "Kymeta" },
     ]);
   });
 });

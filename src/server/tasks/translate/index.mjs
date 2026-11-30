@@ -44,7 +44,8 @@ export const translate = Object.freeze({
       native: Object.freeze({
         system: (terms) => nativeTranslatePrompt(language, terms),
         reminder: nativeTranslateReminder(language),
-        reminderWithContext: (context) => nativeTranslateReminderWithContext(language, context),
+        reminderWithContext: (context, corrections) =>
+          nativeTranslateReminderWithContext(language, context, corrections),
         finish: (output) => translationFromModelOutput(output, language),
       }),
       polish: Object.freeze({

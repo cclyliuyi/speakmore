@@ -94,6 +94,8 @@ export function resolvePaths(env = process.env, userHome = homedir(), platform =
     settingsFile: join(home, "settings.json"),
     /** 用户的词典（storage/vocabulary.mjs）：只存在本机 */
     vocabularyFile: join(home, "vocabulary.json"),
+    /** 贴字后学到的“听错 → 改对”映射（storage/corrections.mjs）：只存在本机 */
+    correctionsFile: join(home, "corrections.json"),
     historyDb: join(home, "data", "history.db"),
     recordingsDir: join(home, "data", "Recordings"),
     /** 本地转写的模型，一个模型一个目录（models/store.mjs） */

@@ -236,3 +236,39 @@ test("polish 带上下文时只拼进 user 消息，不动 system prompt", async
   assert.match(requests[0].user, /窗口：张伟/);
   assert.match(requests[0].user, /<原文>\n章伟确认方案\n<\/原文>/);
 });
+
+test("polish 带易错映射时仅在原文命中 from 时注入 user 消息，system prompt 保持一字不差", async () => {
+  const requests = [];
+  const client = {
+    async ping() {},
+    async complete(request) {
+      requests.push(request);
+      return { text: "Kymeta 方案交给张伟", problem: null, usage: USAGE };
+    },
+  };
+  const polisher = createPolisher({
+    endpoint: { id: "deepseek", name: "DeepSeek" },
+    client,
+    log: quiet,
+  });
+  const corrections = [
+    { from: "K metal", to: "Kymeta" },
+    { from: "章伟", to: "张伟" },
+    { from: "无关错词", to: "不会出现" },
+  ];
+
+  await polisher.polish("k metal 方案交给章伟", {
+    task: DICTATION,
+    vocabulary: ["Runzo"],
+    corrections,
+  });
+  assert.equal(requests[0].system, polishPromptWith(["Runzo"]));
+  assert.match(requests[0].user, /<易错映射>/);
+  assert.match(requests[0].user, /K metal → Kymeta/);
+  assert.match(requests[0].user, /章伟 → 张伟/);
+  assert.doesNotMatch(requests[0].user, /无关错词/);
+
+  // 没有任何映射命中原文时不注入该区块
+  await polisher.polish("今天天气很好", { task: DICTATION, vocabulary: ["Runzo"], corrections });
+  assert.doesNotMatch(requests[1].user, /<易错映射>/);
+});

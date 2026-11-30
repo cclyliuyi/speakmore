@@ -1,3 +1,4 @@
+import { formatCorrectionsBlock } from "../../../storage/corrections.mjs";
 import { formatContextBlock } from "../../context.mjs";
 
 // 语音翻译交给听音频的模型时（直出）的系统提示词。
@@ -125,12 +126,12 @@ ${OUTPUT_FORMAT}
 /** 跟在录音后面的那句话：再说一遍目标语言（只给录音时，模型偶尔不按格式写） */
 export const nativeTranslateReminder = (language) => `把上面这段录音整理成原文，再译成${language.prompt}，按格式输出。`;
 
-/** 带上光标上下文的翻译提醒语（只放用户消息）。 */
-export function nativeTranslateReminderWithContext(language, context = null) {
+/** 带上光标上下文与历史易错映射的翻译提醒语（只放用户消息）。 */
+export function nativeTranslateReminderWithContext(language, context = null, corrections = []) {
   const base = nativeTranslateReminder(language);
-  const block = formatContextBlock(context);
-  if (!block) return base;
-  return `${block}\n\n上面是用户当前光标所在的上下文（仅供参考，帮助判断人名、专业术语与语境，不能译入原文以外的内容）。\n${base}`;
+  const blocks = [formatContextBlock(context), formatCorrectionsBlock(corrections)].filter(Boolean);
+  if (blocks.length === 0) return base;
+  return `${blocks.join("\n\n")}\n\n上面是用户当前光标上下文及历史易错映射（仅供参考，帮助判断人名、专业术语与语境，不能译入原文以外的内容）。\n${base}`;
 }
 
 /**

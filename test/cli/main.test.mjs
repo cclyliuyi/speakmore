@@ -18,7 +18,7 @@ import { NotRunningError, TimeoutError } from "../../src/control.mjs";
 import { ACTIONS } from "../../src/hotkeys/actions.mjs";
 import { settingNameOf } from "../../src/hotkeys/settings.mjs";
 import { createTranslator, LocalizedError, msg } from "../../src/i18n/index.mjs";
-import { downloadSize, findModel } from "../../src/models/catalog.mjs";
+import { downloadSize, findModel, MODELS } from "../../src/models/catalog.mjs";
 import { CHAT_VENDORS } from "../../src/server/chat/vendors.mjs";
 import { openHistory } from "../../src/storage/history.mjs";
 import { keyFile, oldAppKeyFile, resolvePaths } from "../../src/storage/paths.mjs";
@@ -2789,7 +2789,7 @@ test("transcriber：列出本机转写模型（第一跳），大小、下载过
   assert.match(output.out, /local 的第一步、private 的模型/);
   assert.match(output.out, /● qwen3-asr-0\.6b-q8\s+Qwen3-ASR 0\.6B \(Q8_0\)\s+850 MB\s+还没下载/);
   assert.match(output.out, /sensevoice-small-q8\s+SenseVoice Small \(Q8_0\)\s+253 MB\s+已下载/);
-  assert.match(output.out, /本机已下载 1 \/ 4 个，共 253 MB · 磁盘剩余 /);
+  assert.match(output.out, new RegExp(`本机已下载 1 / ${MODELS.length} 个，共 253 MB · 磁盘剩余 `));
   assert.match(output.out, /换一个：speakmore transcriber sensevoice-small-q8/);
   assert.match(output.out, /下载：speakmore transcriber download qwen3-asr-0\.6b-q8 · 停下：cancel · 删除：delete/);
 

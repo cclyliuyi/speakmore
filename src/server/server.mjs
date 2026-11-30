@@ -36,6 +36,7 @@ export function startServer({
   log,
   maxAudioBytes = DEFAULT_MAX_AUDIO_BYTES,
   vocabulary = () => [],
+  corrections = () => [],
   onActivity = () => {},
 }) {
   return new Promise((resolve, reject) => {
@@ -61,8 +62,16 @@ export function startServer({
         return [];
       }
     };
+    const correctionsFor = (audioId) => {
+      try {
+        return corrections();
+      } catch (error) {
+        log.warn("corrections_unavailable", { audio_id: audioId, error: String(error?.message ?? error) });
+        return [];
+      }
+    };
     wss.on("connection", (socket) =>
-      handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, onActivity }),
+      handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, correctionsFor, onActivity }),
     );
   });
 }
@@ -80,7 +89,7 @@ function closeServer(wss) {
   return new Promise((resolve, reject) => wss.close((error) => (error ? reject(error) : resolve())));
 }
 
-function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, onActivity }) {
+function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, correctionsFor, onActivity }) {
   /** 正在收音频的那一次录音；end_audio 之后清空，整理在后台继续 */
   let session = null;
   /** 正在进行的整理，连接断开时用来取消 */
@@ -269,6 +278,7 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
     refining.add(abort);
     const startedAt = performance.now();
     const vocabulary = vocabularyFor(finished.audioId);
+    const corrections = correctionsFor(finished.audioId);
     try {
       const result = await refiner.refine(finished.merge(), {
         task: finished.task,
@@ -277,6 +287,7 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
         audioId: finished.audioId,
         vocabulary,
         context: finished.context,
+        ...(corrections.length > 0 ? { corrections } : {}),
       });
       // 日志只记长度：成品是用户说的话，不该留在日志里；上下文也只记有没有，不留原文字
       log.info("refined", {

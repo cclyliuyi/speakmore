@@ -56,10 +56,15 @@ export function findSource(id) {
   return SOURCES.find((source) => source.id === id) ?? null;
 }
 
-/** 一个文件依次从哪些地址下：选的那个源在前，其余的源按 SOURCES 的先后垫在后面 */
+/** 一个文件依次从哪些地址下：选的那个源在前，其余的源按 SOURCES 的先后垫在后面；没有魔搭镜像的模型走 hf-mirror 与 Hugging Face */
 export function downloadUrls(model, file, preferred = DEFAULT_SOURCE) {
   const first = findSource(preferred);
   if (!first) throw new Error(`没有 ${preferred} 这个下载源，能用的有 ${SOURCES.map(({ id }) => id).join(" / ")}`);
+  if (!model.mirror?.revision) {
+    return preferred === "original"
+      ? [huggingFace(model, file), hfMirror(model, file)]
+      : [hfMirror(model, file), huggingFace(model, file)];
+  }
   return [first, ...SOURCES.filter((source) => source !== first)].flatMap((source) =>
     source.urls.map((urlOf) => urlOf(model, file)),
   );
@@ -121,7 +126,7 @@ const freeze = (model) =>
   Object.freeze({
     ...model,
     origin: Object.freeze(model.origin),
-    mirror: Object.freeze(model.mirror),
+    mirror: model.mirror ? Object.freeze(model.mirror) : null,
     files: Object.freeze(model.files),
     tags: Object.freeze(model.tags),
     measured: Object.freeze(model.measured.map((entry) => Object.freeze({ run: ROUND1, ...entry }))),
@@ -213,6 +218,33 @@ export const MODELS = Object.freeze(
           peakMB: 3997,
         },
       ],
+    },
+    {
+      id: "qwen3-asr-1.7b-q8",
+      name: "Qwen3-ASR 1.7B (Q8_0)",
+      engine: "transcribe-cpp",
+      family: "qwen3-asr",
+      // 1.7B 解码器容量更大（hidden_size=2048）：RTX 5060 Ti Vulkan0 实测 maxChars=1200 可载入 202 个热词（+63%），
+      // 11s 录音 429ms、综合 29.2x 实时，而 >=1600 耗时略升且长句输出偶有收窄，故锁定为 1200
+      vocabulary: vocabularySupport("hotwords", { maxChars: 1200 }),
+      license: APACHE_LICENSE,
+      author: "Qwen/Qwen3-ASR-1.7B",
+      origin: {
+        repo: "handy-computer/Qwen3-ASR-1.7B-gguf",
+        revision: "0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f",
+        notice: "NOTICE",
+      },
+      // 尚未单独上传至 ModelScope，国内下载源优先走 hf-mirror
+      mirror: null,
+      files: {
+        gguf: {
+          path: "Qwen3-ASR-1.7B-Q8_0.gguf",
+          size: 2_185_030_624,
+          sha256: "9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7",
+        },
+      },
+      tags: ["zh-en"],
+      measured: [],
     },
     {
       id: "sensevoice-small-q8",

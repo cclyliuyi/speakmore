@@ -99,9 +99,9 @@
 ## 🚀 安装
 
 <p align="center">
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.22.1/SpeakMore-arm64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Apple%20芯片-111?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Apple 芯片）" /></a>
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.22.1/SpeakMore-x64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Intel）" /></a>
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.22.1/SpeakMore-Setup-x64.exe"><img src="https://img.shields.io/badge/下载-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 版" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.23.0/SpeakMore-arm64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Apple%20芯片-111?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Apple 芯片）" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.23.0/SpeakMore-x64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Intel）" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.23.0/SpeakMore-Setup-x64.exe"><img src="https://img.shields.io/badge/下载-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 版" /></a>
 </p>
 
 **macOS**
@@ -199,7 +199,8 @@ macOS 上读取选中的文字需要辅助功能权限，首次引导中一并�
 **词典**
 
 - 常说的专有名词、产品名与术语加入词典后，语音输入与语音翻译按词典的写法输出；划词翻译不使用词典。
-- 粘贴后手动修正识别有误的人名或专有名词时，自动学习并记入本机词典。
+- 粘贴后手动修正识别有误的人名或专有名词时，自动学习新词并将错词到正确写法的映射（如错音、拆分词）记入本机。
+- 本机转写按光标上下文与历史纠错记录动态重排热词顺序，优先将当前语境相关词送入热词窗口。
 - 支持从单列 CSV 或每行一词的文本导入，已有的词跳过。
 - 词典仅保存在本机，随请求发送给所选模型；离线方式下不离开本机。支持词典的模型列于词典页。
 
@@ -346,7 +347,7 @@ macOS 上读取选中的文字需要辅助功能权限，首次引导中一并�
 
 ## 💻 硬件自由
 
-- 本机模型负责转文字一步：离线方式的语音输入，以及混合方式下语音输入与语音翻译的转文字，均可在本机完成。
+- 本机模型负责转文字一步：离线方式的语音输入，以及混合方式下语音输入与语音翻译的转文字，均可在本机完成；除默认的 Qwen3-ASR 0.6B 外，亦可在引擎页按需选用 Qwen3-ASR 1.7B。
 - 同一本机模型适用于全部受支持的设备。
 - 有可用显卡时优先使用显卡。
 - 无显卡或显卡不可用时，自动回退至 CPU。

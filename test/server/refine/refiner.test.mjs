@@ -429,3 +429,23 @@ test("带上光标上下文时只进 reminder，不动 systemPrompt（保住提�
   assert.match(request.reminder, /窗口：PR #12/);
   assert.ok(request.reminder.endsWith(TASK_REMINDER));
 });
+
+test("直出链路带上易错映射时只进 reminder，systemPrompt 保持不变", async () => {
+  const client = fakeClient(["请张伟看一下 Kymeta"]);
+  const { refiner } = refinerWith(client, { audioTypes: ["audio/webm"] });
+  const result = await refiner.refine(Buffer.from("rec"), {
+    task: DICTATION,
+    mimeType: "audio/webm",
+    corrections: [
+      { from: "章伟", to: "张伟" },
+      { from: "K metal", to: "Kymeta" },
+    ],
+  });
+  assert.equal(result.text, "请张伟看一下 Kymeta");
+  const [request] = client.calls;
+  assert.equal(request.systemPrompt, SYSTEM_PROMPT);
+  assert.match(request.reminder, /<易错映射>/);
+  assert.match(request.reminder, /章伟 → 张伟/);
+  assert.match(request.reminder, /K metal → Kymeta/);
+  assert.ok(request.reminder.endsWith(TASK_REMINDER));
+});

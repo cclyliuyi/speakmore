@@ -46,6 +46,7 @@ import { OUTPUT_SCRIPTS } from "../server/tasks/dictate/index.mjs";
 import { findTask } from "../server/tasks/index.mjs";
 import { findVendor, VENDORS } from "../server/vendors.mjs";
 import { adoptAppKeys } from "../storage/app-keys.mjs";
+import { openCorrections } from "../storage/corrections.mjs";
 import { openHistory } from "../storage/history.mjs";
 import { migrateLegacyData, migrateLegacySettings } from "../storage/legacy.mjs";
 import { ensureHome, installedHomeOf, keyFile, oldAppKeyFile, resolvePaths } from "../storage/paths.mjs";
@@ -465,6 +466,8 @@ async function main() {
   });
   /** 用户的词典：只存在本机。内置服务每次听写读一次（命令行改了文件也读得到），词典页增删改都经这里 */
   const vocabulary = openVocabulary(PATHS.vocabularyFile);
+  /** 贴字后学到的“听错 → 改对”映射：只存在本机，第二跳整理按原文命中的映射辅助纠偏 */
+  const corrections = openCorrections(PATHS.correctionsFile);
   // 版本检查和更新（app/updates.mjs，内核在 src/update）：设置 › 通用里那一行、菜单栏的提醒
   const appUpdates = createAppUpdates({
     updates: createUpdates({
@@ -499,6 +502,7 @@ async function main() {
         // 录音时的预览只有本机识别能做；关着时服务端连排都不排。换了调 service.setLivePreview
         livePreview: SETTINGS.livePreview.value === "on",
         vocabulary: vocabulary.terms,
+        corrections: corrections.list,
       });
   const serverUrl = EXTERNAL_SERVER_URL ?? service.url;
   const e2e = process.env.SPEAKMORE_E2E_OUT ? await import("./e2e.mjs") : null;
@@ -1151,6 +1155,7 @@ async function main() {
     currentRoute: () => service?.route ?? ROUTE,
     keyOf: (id) => keys.keyOf(id),
     vocabulary,
+    corrections,
     onCall: (call) => {
       history.addCall(call);
       historyChanged();

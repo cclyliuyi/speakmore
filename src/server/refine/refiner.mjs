@@ -94,10 +94,10 @@ export function createRefiner({
      *   context：光标上下文（只拼进用户消息，不动 systemPrompt，保住提示词缓存）
      * @returns {Promise<{ text: string, source: string | null }>} 任务收好的成品；没有人声时 text 是空字符串
      */
-    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [], context = null }) {
+    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [], context = null, corrections = [] }) {
       const systemPrompt = promptFor(task, vocabulary);
       const reminder = task.native.reminderWithContext
-        ? task.native.reminderWithContext(context)
+        ? task.native.reminderWithContext(context, corrections)
         : task.native.reminder;
       if (vocabulary.length > 0) {
         const sent = fitTerms(vocabulary, PROMPT_VOCABULARY).length;
