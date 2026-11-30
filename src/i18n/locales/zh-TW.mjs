@@ -619,7 +619,9 @@ export default {
     "helperStopped": "按鍵監聽停了，{hotkey}失效：重啟 SpeakMore 試試",
     "secureInput": "有應用開著安全輸入，部分組合鍵暫時用不了",
     "elevatedForeground": "前臺是以管理員身份執行的視窗，在它上面快捷鍵用不了",
-    "learnedTerms": "已加入詞典：{terms}"
+    "learnedTerms": "已加入詞典：{terms}",
+    "learnedPairs": "已記住糾錯：{pairs}",
+    "learnedTermsAndPairs": "已加入詞典：{terms} · 糾錯：{pairs}"
   },
   "tray": {
     "ready": "就緒 · 按 {keycap} 說話",

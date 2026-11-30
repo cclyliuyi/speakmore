@@ -438,10 +438,10 @@ export const extractTermsLocal = (pastedText, editedSegment) => collectLocalTerm
 export const extractHighConfidenceLocal = (pastedText, editedSegment) =>
   collectLocalTerms(pastedText, editedSegment, { onlyHighConfidence: true });
 
-export const LEARN_SYSTEM_PROMPT = `你是语音输入法词典学习助手。用户在粘贴语音识别结果后手动修正了几处错误，你要对比“识别原文”和“用户修改后”，找出所有用户手动改对的英文词、型号/品牌/产品名、缩略词、人名或专业术语，放入个人词典以便下次准确识别。
+export const LEARN_SYSTEM_PROMPT = `你是语音输入法词典学习助手。用户在粘贴语音识别结果后手动修正了几处错误，你要对比“识别原文”和“用户修改后”，找出所有用户手动改对的英文词、型号/品牌/产品名、缩略词、人名/称呼或专业术语，放入个人词典以便下次准确识别。
 
 规则：
-1. 只要“用户修改后”把某个人名、公司/模型/产品名、专业术语、缩略词或英文单词替换改对（包括识别成了别的常见英文词，如 Adobe→Anthropic、Claude→Carbon、Gemini→Neon、AGI→Haiku），都必须提取改后的词条。
+1. 只要“用户修改后”把某个人名、称呼、公司/模型/产品名、专业术语、缩略词或英文单词替换改对（包括同音错字或误识词，如 玉老师→于老师、画梅太→华镁钛、错误音射→错误映射、Adobe→Anthropic、Claude→Carbon），都必须提取改后的词条。
 2. 中文人名必须连姓带名完整提取（例如“章伟→张伟”要提取“张伟”，“司马意→司马懿”要提取“司马懿”），绝不要只输出单字。
 3. 英文词、品牌名、代码/框架名保留正确大小写（如 GitHub、TypeScript、SpeakMore、Carbon、Neon）。
 4. 只改了标点、语气词、语法措辞、纯删减或末尾接着新打的普通句子时，不要提取，返回空数组 []。
@@ -496,6 +496,81 @@ export function parseLearnedTerms(rawOutput, { pastedText, editedSegment, existi
   }
 
   return results;
+}
+
+/**
+ * 在用户词典已有词条（含受保护的前 20 位热词）中，找出这次修改明确纠正命中的词，
+ * 让“词典里本来就有、但这次又识别错并被用户改对”的词同样生成错词映射对并提示用户。
+ * @param {string} pastedText
+ * @param {string} editedSegment
+ * @param {readonly string[]} existingTerms
+ * @returns {string[]}
+ */
+export function extractExistingVocabMatches(pastedText, editedSegment, existingTerms = []) {
+  const pasted = normalizeLineEndings(pastedText).trim();
+  const edited = normalizeLineEndings(editedSegment).trim();
+  if (!pasted || !edited || pasted === edited || !Array.isArray(existingTerms) || existingTerms.length === 0) {
+    return [];
+  }
+
+  const changedSpans = diffSpans(pasted, edited).filter((s) => stripIgnored(s.to) !== "");
+  if (changedSpans.length === 0) return [];
+
+  const pastedKey = termKey(pasted);
+  const matched = [];
+  const seen = new Set();
+
+  // UTF-16 下标转成码点下标，与 diffSpans 返回区间口径一致
+  const codepointOffset = (utf16Index) => [...edited.slice(0, utf16Index)].length;
+
+  const overlapsDiff = (utf16Pos, canonical) => {
+    const start = codepointOffset(utf16Pos);
+    const end = start + [...canonical].length;
+    return changedSpans.some((s) => s.end > start && s.start < end);
+  };
+
+  for (const raw of existingTerms) {
+    const term = normalizeTerm(raw);
+    if (!term) continue;
+    const len = termLength(term);
+    if (len < 2 || len > MAX_LEARNED_LENGTH || ONLY_DIGITS_OR_PUNCT.test(term)) continue;
+
+    const key = termKey(term);
+    if (seen.has(key)) continue;
+    // 识别原文里已经原样写对了（不区分大小写/全半角）就不算此次改出来的词
+    if (pastedKey.includes(key)) continue;
+
+    const hasTech = [...term].some((c) => TECH_CHAR.test(c));
+    let hit = false;
+    if (hasTech) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`(?<![A-Za-z0-9._+-])${escaped}(?![A-Za-z0-9._+-])`, "gi");
+      for (const m of edited.matchAll(re)) {
+        if (overlapsDiff(m.index, m[0])) {
+          hit = true;
+          break;
+        }
+      }
+    } else {
+      let fromIdx = 0;
+      while (fromIdx < edited.length) {
+        const pos = edited.indexOf(term, fromIdx);
+        if (pos === -1) break;
+        if (overlapsDiff(pos, term)) {
+          hit = true;
+          break;
+        }
+        fromIdx = pos + term.length;
+      }
+    }
+
+    if (!hit) continue;
+    seen.add(key);
+    matched.push(term);
+    if (matched.length >= MAX_LEARNED_TERMS) break;
+  }
+
+  return matched;
 }
 
 /**

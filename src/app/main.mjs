@@ -1161,10 +1161,21 @@ async function main() {
       history.addCall(call);
       historyChanged();
     },
-    onLearned: (terms) => {
-      hubWindow?.webContents.send("vocabulary:changed");
-      const preview = terms.slice(0, 3).join(locale.startsWith("zh") ? "、" : ", ");
-      notify(msg("bar.learnedTerms", { terms: preview }));
+    onLearned: (terms = [], pairs = []) => {
+      if (terms.length > 0) hubWindow?.webContents.send("vocabulary:changed");
+      const sep = locale.startsWith("zh") ? "、" : ", ";
+      const termsPreview = terms.slice(0, 2).join(sep);
+      const pairsPreview = pairs
+        .slice(0, 2)
+        .map(({ from, to }) => `${from}→${to}`)
+        .join(sep);
+      if (termsPreview && pairsPreview) {
+        notify(msg("bar.learnedTermsAndPairs", { terms: termsPreview, pairs: pairsPreview }));
+      } else if (termsPreview) {
+        notify(msg("bar.learnedTerms", { terms: termsPreview }));
+      } else if (pairsPreview) {
+        notify(msg("bar.learnedPairs", { pairs: pairsPreview }));
+      }
     },
     log,
   });

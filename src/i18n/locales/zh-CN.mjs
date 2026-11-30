@@ -497,6 +497,8 @@ export default {
     // 只有 Windows 有：系统不把发给管理员窗口的按键交给我们
     elevatedForeground: "前台是以管理员身份运行的窗口，在它上面快捷键用不了",
     learnedTerms: "已加入词典：{terms}",
+    learnedPairs: "已记住纠错：{pairs}",
+    learnedTermsAndPairs: "已加入词典：{terms} · 纠错：{pairs}",
   },
 
   tray: {

@@ -289,8 +289,8 @@ window.speakmore.onInput((input) => {
 window.speakmore.onBarControls(ui.setControls);
 
 window.speakmore.onNotice((message) => {
-  // 权限之类的提醒只在空闲时显示，不打断正在进行的听写
+  // 权限或自学习提醒只在空闲/错误态显示，不打断正在进行的听写；置回 IDLE 以免在 ERROR 态沿用报错样式
   if (state.phase !== Phase.IDLE && state.phase !== Phase.ERROR) return;
-  state = { ...state, message };
+  state = { ...state, phase: Phase.IDLE, message };
   ui.show(viewOf(state, state.phase), t.text(message));
 });

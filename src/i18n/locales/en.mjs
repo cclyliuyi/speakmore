@@ -518,6 +518,8 @@ export default {
     // 只有 Windows 有：系统不把发给管理员窗口的按键交给我们
     elevatedForeground: "The window in front runs as administrator, so shortcuts won't work in it",
     learnedTerms: "Added to dictionary: {terms}",
+    learnedPairs: "Saved fix: {pairs}",
+    learnedTermsAndPairs: "Learned: {terms} · Fix: {pairs}",
   },
 
   tray: {

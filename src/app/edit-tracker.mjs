@@ -3,6 +3,7 @@ import { normalizeContext } from "../server/context.mjs";
 import { createMeter } from "../server/refine/meter.mjs";
 import {
   alignCorrectionPairs,
+  extractExistingVocabMatches,
   extractHighConfidenceLocal,
   extractTermsLocal,
   LEARN_SYSTEM_PROMPT,
@@ -13,15 +14,15 @@ import {
 import { normalizeTerm, termKey } from "../vocabulary/terms.mjs";
 
 // 贴字后编辑跟踪与自动词典学习：
-// 1. 贴入文字后按 250 / 600 / 1200ms 最多尝试 3 次读取焦点输入框基线，兼容部分应用粘贴上屏略晚的情况；
-// 2. 在 60 秒观察窗口内检测到手动修改后，用户停顿 2.5 秒、切走窗口、聊天回车发送或立刻开始下一次听写（flush）时结算；
-// 3. 在线模式下用当前模型提取完整人名与中英文专有名词；若模型过于保守返回空列表，用高置信度英文/姓氏规则补漏；
-// 4. 新词添加到词典最前面；若该词原本排在词典 20 名之后（本机转写热词窗口带不到），自动提到第 1 位并提示已更新。
+// 1. 贴入文字后按 200 / 500 / 900 / 1500ms 最多尝试 4 次读取焦点输入框基线，兼容部分应用粘贴上屏略晚或边粘贴边改的情况；
+// 2. 在 60 秒观察窗口内检测到手动修改后，用户停顿 1.8 秒、切走窗口、聊天回车发送或立刻开始下一次听写（flush）时结算；
+// 3. 在线模式下用当前模型提取完整人名与中英文专有名词；若模型过于保守返回空列表，用高置信度英文/姓氏规则与已有词典热词补漏；
+// 4. 新词添加到词典最前面；若该词原本排在词典 20 名之后（本机转写热词窗口带不到），自动提到第 1 位；同步记下错词映射对并经悬浮条通知。
 
 const DEFAULT_TIMINGS = Object.freeze({
-  initialDelaysMs: Object.freeze([250, 600, 1200]),
-  pollIntervalMs: 900,
-  idleSettleMs: 2500,
+  initialDelaysMs: Object.freeze([200, 500, 900, 1500]),
+  pollIntervalMs: 350,
+  idleSettleMs: 1800,
   noEditTimeoutMs: 30_000,
   maxWindowMs: 60_000,
   modelTimeoutMs: 5_000,
@@ -31,31 +32,62 @@ const PROMOTE_PROTECT_TOP = 20;
 
 const fullTextOf = (ctx) => `${ctx.before ?? ""}${ctx.selected ?? ""}${ctx.after ?? ""}`;
 
-function findPastedSpan(baseline, pasted) {
+function findPastedSpan(baseline, pasted, { allowFuzzy = false } = {}) {
   const before = baseline.before ?? "";
   const full = fullTextOf(baseline);
   let idx = before.lastIndexOf(pasted);
   const matchLen = pasted.length;
   if (idx === -1) idx = full.lastIndexOf(pasted);
-  if (idx === -1) {
-    // 部分编辑器会把换行或连续空格合并掉；降级匹配压缩空白后的片段
-    const compact = pasted.replace(/\s+/g, " ");
-    const normFull = full.replace(/\s+/g, " ");
-    const normIdx = normFull.lastIndexOf(compact);
-    if (normIdx === -1) return null;
+  if (idx !== -1) {
+    return {
+      anchorBefore: full.slice(0, idx),
+      anchorAfter: full.slice(idx + matchLen),
+      baseFull: full,
+      pastedNormalized: pasted,
+      alreadyEdited: false,
+    };
+  }
+  // 部分编辑器会把换行或连续空格合并掉；降级匹配压缩空白后的片段
+  const compact = pasted.replace(/\s+/g, " ");
+  const normFull = full.replace(/\s+/g, " ");
+  const normIdx = normFull.lastIndexOf(compact);
+  if (normIdx !== -1) {
     return {
       anchorBefore: normFull.slice(0, normIdx),
       anchorAfter: normFull.slice(normIdx + compact.length),
       baseFull: normFull,
       pastedNormalized: compact,
+      alreadyEdited: false,
     };
   }
-  return {
-    anchorBefore: full.slice(0, idx),
-    anchorAfter: full.slice(idx + matchLen),
-    baseFull: full,
-    pastedNormalized: pasted,
-  };
+  // 长句粘贴后用户手速很快（在 200-1500ms 取基线窗口内已改了几个字）时，用首尾各 10 字作锚点兜底捕获
+  if (allowFuzzy && pasted.length >= 16) {
+    const head = pasted.slice(0, 10);
+    const tail = pasted.slice(-10);
+    const headPos = full.lastIndexOf(head);
+    if (headPos !== -1) {
+      const tailPos = full.indexOf(tail, headPos + head.length);
+      return {
+        anchorBefore: full.slice(0, headPos),
+        anchorAfter: tailPos !== -1 ? full.slice(tailPos + tail.length) : (baseline.after ?? ""),
+        baseFull: full,
+        pastedNormalized: pasted,
+        alreadyEdited: true,
+      };
+    }
+    const tailPos = full.lastIndexOf(tail);
+    if (tailPos !== -1) {
+      const estStart = Math.max(0, tailPos + tail.length - pasted.length);
+      return {
+        anchorBefore: estStart <= 4 ? "" : full.slice(0, Math.max(0, estStart - 4)),
+        anchorAfter: full.slice(tailPos + tail.length),
+        baseFull: full,
+        pastedNormalized: pasted,
+        alreadyEdited: true,
+      };
+    }
+  }
+  return null;
 }
 
 function filterCandidates(candidates, topExisting) {
@@ -316,42 +348,59 @@ export function createEditTracker({
       candidates: terms.length,
       source,
     });
-    if (signal.aborted || terms.length === 0) return;
+    if (signal.aborted) return;
 
     const changed = [];
-    // add/learn 会把新词放到最前面；倒序处理使词典顶部的排列与句中出现顺序一致
-    for (const term of [...terms].reverse()) {
-      try {
-        if (typeof vocabulary.learn === "function") {
-          const res = vocabulary.learn(term);
-          if (res.action === "added" || res.action === "promoted") changed.unshift(res.term);
-        } else {
-          changed.unshift(vocabulary.add(term));
+    if (terms.length > 0) {
+      // add/learn 会把新词放到最前面；倒序处理使词典顶部的排列与句中出现顺序一致
+      for (const term of [...terms].reverse()) {
+        try {
+          if (typeof vocabulary.learn === "function") {
+            const res = vocabulary.learn(term);
+            if (res.action === "added" || res.action === "promoted") changed.unshift(res.term);
+          } else {
+            changed.unshift(vocabulary.add(term));
+          }
+        } catch (error) {
+          log.warn("auto_learn_add_skipped", { reason: error?.problem?.key ?? error?.code ?? error?.name });
         }
-      } catch (error) {
-        log.warn("auto_learn_add_skipped", { reason: error?.problem?.key ?? error?.code ?? error?.name });
       }
     }
-    if (changed.length > 0) {
-      let pairsRecorded = 0;
-      if (corrections && typeof corrections.record === "function") {
-        const pairs = alignCorrectionPairs(loc.pastedText, loc.editedSegment, changed);
-        for (const { from, to } of pairs) {
-          try {
-            if (corrections.record(from, to)) pairsRecorded += 1;
-          } catch (error) {
-            log.warn("auto_learn_pair_skipped", { reason: error?.problem?.key ?? error?.code ?? error?.name });
-          }
+
+    // 即使改成的词本来就在词典前 20 位，依然要抽出“听错 → 改对”映射对供下一跳纠偏并提示用户
+    const existingMatches = extractExistingVocabMatches(loc.pastedText, loc.editedSegment, existingTerms);
+    const pairTargets = [...changed];
+    const targetKeys = new Set(pairTargets.map((t) => termKey(t)));
+    for (const term of existingMatches) {
+      const k = termKey(term);
+      if (targetKeys.has(k)) continue;
+      targetKeys.add(k);
+      pairTargets.push(term);
+    }
+    if (changed.length === 0 && pairTargets.length === 0) return;
+
+    const recordedPairs = [];
+    if (pairTargets.length > 0 && corrections && typeof corrections.record === "function") {
+      const pairs = alignCorrectionPairs(loc.pastedText, loc.editedSegment, pairTargets);
+      for (const { from, to } of pairs) {
+        try {
+          if (corrections.record(from, to)) recordedPairs.push({ from, to });
+        } catch (error) {
+          log.warn("auto_learn_pair_skipped", { reason: error?.problem?.key ?? error?.code ?? error?.name });
         }
       }
+    }
+
+    if (changed.length > 0 || recordedPairs.length > 0) {
       // 日志只记数量与来源，绝不记具体词条
-      log.info("vocabulary_learned", { count: changed.length, pairs: pairsRecorded, source });
-      onLearned(changed);
+      log.info("vocabulary_learned", { count: changed.length, pairs: recordedPairs.length, source });
+      onLearned(changed, recordedPairs);
     }
   }
 
   async function acquireBaseline(session, pasted) {
     let prevDelay = 0;
+    let lastBaseline = null;
     for (let attempt = 0; attempt < cfg.initialDelaysMs.length; attempt += 1) {
       const targetAt = cfg.initialDelaysMs[attempt];
       const waitMs = Math.max(0, targetAt - prevDelay);
@@ -362,14 +411,18 @@ export function createEditTracker({
       const baseline = normalizeContext(rawBase);
       if (session.aborted || !session.polling) return null;
       if (!baseline) continue;
+      lastBaseline = baseline;
 
-      const matched = findPastedSpan(baseline, pasted);
+      const matched = findPastedSpan(baseline, pasted, { allowFuzzy: attempt === cfg.initialDelaysMs.length - 1 });
       if (matched) return { baseline, ...matched };
     }
     log.info("edit_tracker_baseline_missed", {
       audio_id: session.audioId,
       attempts: cfg.initialDelaysMs.length,
       text_length: pasted.length,
+      has_ctx: lastBaseline !== null,
+      before_len: lastBaseline?.before?.length ?? 0,
+      after_len: lastBaseline?.after?.length ?? 0,
     });
     return null;
   }
@@ -380,7 +433,7 @@ export function createEditTracker({
       const base = await acquireBaseline(session, pasted);
       if (!base) return;
 
-      const { baseline, anchorBefore, anchorAfter, baseFull, pastedNormalized } = base;
+      const { baseline, anchorBefore, anchorAfter, baseFull, pastedNormalized, alreadyEdited } = base;
       const startedAt = now();
       let lastEditAt = startedAt;
       let lastSeenFull = baseFull;
@@ -393,6 +446,11 @@ export function createEditTracker({
         latestCurrentText,
         reason,
       });
+
+      if (alreadyEdited && locateEditedSegment(anchorBefore, pastedNormalized, baseFull, anchorAfter)) {
+        session.dirty = true;
+        session.snapshot = snapshotFor(baseFull, "idle");
+      }
 
       while (!session.aborted && session.polling) {
         if (!(await sleep(cfg.pollIntervalMs, session))) return;

@@ -328,4 +328,92 @@ describe("edit tracker", () => {
       { from: "K metal", to: "Kymeta" },
     ]);
   });
+
+  it("records correction pair and notifies via onLearned even when fixed word is already in top-20 vocabulary", async () => {
+    let stage = 0;
+    const vocab = makeMemoryVocab(["华镁钛", "OpenAI"]);
+    const recordedPairs = [];
+    const learnedEvents = [];
+    const tracker = createEditTracker({
+      readContext: async () => {
+        stage += 1;
+        return stage <= 2
+          ? { app: "Code.exe", title: "测试", before: "今天测试一下画梅太的天线" }
+          : { app: "Code.exe", title: "测试", before: "今天测试一下华镁钛的天线" };
+      },
+      isEnabled: () => true,
+      currentRoute: () => ({ mode: "local", polish: { vendor: "deepseek", model: "deepseek-flash" } }),
+      keyOf: () => ({ apiKey: "sk-test" }),
+      vocabulary: vocab,
+      corrections: {
+        record(from, to) {
+          recordedPairs.push({ from, to });
+          return true;
+        },
+      },
+      onLearned: (terms, pairs) => learnedEvents.push({ terms, pairs }),
+      log: quiet,
+      createChat: async () => ({
+        endpoint: { id: "deepseek", name: "DeepSeek" },
+        client: {
+          async complete() {
+            return {
+              text: '["华镁钛"]',
+              problem: null,
+              usage: {
+                model: "deepseek-flash",
+                inputTokens: 12,
+                audioTokens: 0,
+                cachedTokens: 0,
+                outputTokens: 4,
+                thinkingTokens: 0,
+                costUsd: 0,
+              },
+            };
+          },
+        },
+      }),
+      timings: FAST,
+    });
+
+    tracker.track({ audioId: "top20-fix", text: "今天测试一下画梅太的天线" });
+    await new Promise((r) => setTimeout(r, 120));
+
+    assert.deepEqual(vocab.terms(), ["华镁钛", "OpenAI"]);
+    assert.deepEqual(recordedPairs, [{ from: "画梅太", to: "华镁钛" }]);
+    assert.deepEqual(learnedEvents, [{ terms: [], pairs: [{ from: "画梅太", to: "华镁钛" }] }]);
+  });
+
+  it("falls back to fuzzy head/tail anchor if user starts editing before baseline capture completes", async () => {
+    const vocab = makeMemoryVocab();
+    const learnedEvents = [];
+    const recordedPairs = [];
+    const tracker = createEditTracker({
+      readContext: async () => ({
+        app: "Code.exe",
+        title: "对话",
+        before: "刚才已经跟前面这一大段里的张伟沟通过进度安排了",
+      }),
+      isEnabled: () => true,
+      currentRoute: () => ({ mode: "private" }),
+      keyOf: () => null,
+      vocabulary: vocab,
+      corrections: {
+        record(from, to) {
+          recordedPairs.push({ from, to });
+          return true;
+        },
+      },
+      onLearned: (terms, pairs) => learnedEvents.push({ terms, pairs }),
+      log: quiet,
+      timings: FAST,
+    });
+
+    tracker.track({ audioId: "fast-edit", text: "刚才已经跟前面这一大段里的章伟沟通过进度安排了" });
+    await new Promise((r) => setTimeout(r, 120));
+
+    assert.deepEqual(vocab.terms(), ["张伟"]);
+    assert.deepEqual(recordedPairs, [{ from: "章伟", to: "张伟" }]);
+    assert.deepEqual(learnedEvents, [{ terms: ["张伟"], pairs: [{ from: "章伟", to: "张伟" }] }]);
+  });
 });

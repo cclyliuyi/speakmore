@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   alignCorrectionPairs,
+  extractExistingVocabMatches,
   extractHighConfidenceLocal,
   extractTermsLocal,
   learnUserInput,
@@ -90,5 +91,22 @@ describe("vocabulary learn helpers", () => {
       { from: "章伟", to: "张伟" },
       { from: "K metal", to: "Kymeta" },
     ]);
+  });
+
+  it("extracts existing top-20 vocabulary terms when fixed post-paste for correction mapping", () => {
+    const existing = ["华镁钛", "Claude Code", "SpeakMore"];
+    assert.deepEqual(
+      extractExistingVocabMatches(
+        "我把画梅太和 Cloud Code 加到测试里",
+        "我把华镁钛和 Claude Code 加到测试里",
+        existing,
+      ),
+      ["华镁钛", "Claude Code"],
+    );
+    // 原文已经写对的词或未改动区的已有词不再重复提取
+    assert.deepEqual(
+      extractExistingVocabMatches("我把华镁钛和 Claude Code 加进去", "我把华镁钛和 Claude Code 加了进去", existing),
+      [],
+    );
   });
 });
