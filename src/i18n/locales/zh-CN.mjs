@@ -1003,6 +1003,7 @@ export default {
       checkFailed: "检查失败：{problem}",
       retry: "重试",
       fromSource: "从源码运行 · 请用 git pull 更新",
+      disabled: "v{version} · 个人定制版（已关闭上游自动更新，通过仓库同步升级）",
       startFailed: "未能开始更新：{reason}",
     },
   },
@@ -1138,6 +1139,7 @@ export default {
   // 版本检查和更新（src/update）：命令行和 App 都会说这些
   update: {
     fromSource: "这一份是从源码运行的（{dir}），请用 git pull 更新。",
+    disabled: "当前为个人定制版，已关闭原版上游自动更新；请通过个人仓库同步后运行本机升级脚本更新。",
     unreachable: "无法连接 {url}：{reason}",
     badVersion: "下载地址返回的版本号无效：{value}",
     badChannel: "下载地址上的 channel.json 无效：{value}",

@@ -173,6 +173,10 @@ export async function startService({
 
   /** 交给本地转写链路的转写器：模型还没装好时说清是怎么回事，不让这次听写干等。用户词典随 options 原样转过去 */
   const transcriber = {
+    // 切换本机模型时 refiner 不重建，通过 getter 动态读取当前实际转写模型用于记账
+    get model() {
+      return loading?.model ?? route.transcriber;
+    },
     async transcribe(samples, options) {
       // 按需装载的开口时就开始装了（prepare），这里等它装完；没装上的 loadLocal 已经记了日志、换成 failed，下面照常报。
       // 说完时还没装着的（开口时还没下载完、开口时那次没装上）这时再装一次

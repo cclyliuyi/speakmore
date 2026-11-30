@@ -1197,6 +1197,7 @@ export default {
       "checkFailed": "檢查失敗：{problem}",
       "retry": "重試",
       "fromSource": "從原始碼執行 · 請用 git pull 更新",
+      "disabled": "v{version} · 個人定製版（已關閉上游自動更新，通過倉庫同步升級）",
       "startFailed": "未能開始更新：{reason}"
     }
   },
@@ -1333,6 +1334,7 @@ export default {
   },
   "update": {
     "fromSource": "這一份是從原始碼執行的（{dir}），請用 git pull 更新。",
+    "disabled": "當前為個人定製版，已關閉原版上游自動更新；請通過個人倉庫同步後執行本機升級指令碼更新。",
     "unreachable": "無法連線 {url}：{reason}",
     "badVersion": "下載地址返回的版本號無效：{value}",
     "badChannel": "下載地址上的 channel.json 無效：{value}",

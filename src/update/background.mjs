@@ -21,6 +21,7 @@ try {
     packageDir,
     version,
     instance: createInstance({ paths }),
+    disabled: !process.env.SPEAKMORE_INSTALL_BASE,
     // 安装脚本、启动命令说的话经管道转进日志（Windows 上它们不会开控制台窗口，见 exec.mjs）
     stdio: "forward",
   });

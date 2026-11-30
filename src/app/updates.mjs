@@ -71,6 +71,22 @@ export function createAppUpdates({
 
   /** 设置页、菜单栏要的：现在是哪个版本、有没有新的、更新进行到哪了 */
   function describe() {
+    if (updates.disabled) {
+      return {
+        fromSource: updates.self === null,
+        disabled: true,
+        current: version,
+        latest: null,
+        checkedAt: null,
+        available: false,
+        other: null,
+        checking: false,
+        checkProblem: null,
+        launchProblem: null,
+        progress: null,
+        justUpdated: null,
+      };
+    }
     const recorded = recordedProgress();
     // 命令行那边正在更新、这边才打开设置：接着盯，进行到哪跟着变
     if (recorded?.state === "running") watch();
@@ -96,7 +112,7 @@ export function createAppUpdates({
 
   /** 有没有新版本。force：用户点了检查，真去问；不然按共用的记录，一天最多问一次 */
   async function refresh({ force = false } = {}) {
-    if (updates.self === null) return;
+    if (updates.disabled || updates.self === null) return;
     checking = force;
     if (force) onChange();
     try {
@@ -147,6 +163,7 @@ export function createAppUpdates({
 
     /** 启动之后：上一次是 App 自己点的更新，说结果（交回 true 让主进程把设置打开）；顺带看看有没有新版本，之后隔一阵看一次 */
     afterLaunch() {
+      if (updates.disabled) return false;
       const recorded = recordedProgress();
       // 这里点的更新做完了（换成了、没换成，或者半路断了）、这个 App 是被它停掉的：把设置亮出来说结果，只说一次。
       // 没被停掉的 App 当场就看到了结果（watch 里记过），不再说
@@ -167,6 +184,7 @@ export function createAppUpdates({
 
     /** 开始更新：另起一个进程去做。已经在更新了（命令行或者刚才点过）就不再起 */
     start() {
+      if (updates.disabled) throw new LocalizedError(msg("preferences.update.disabled", { version }));
       if (updates.self === null) throw new LocalizedError(msg("preferences.update.fromSource"));
       const before = recordedProgress();
       if (before?.state === "running" || launching) return describe();

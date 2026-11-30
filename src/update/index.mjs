@@ -63,6 +63,7 @@ export function createUpdates({
   now = () => new Date(),
   pid = process.pid,
   alive = isAlive,
+  disabled = false,
 }) {
   const selfBundle = platform === "darwin" ? bundleOfPackage(packageDir) : null;
   /** 这份程序是哪一份：家目录里的（home）、Mac 的应用包（bundle）。从源码跑的是 null，不归更新管（用 git pull） */
@@ -153,6 +154,7 @@ export function createUpdates({
 
   return {
     self,
+    disabled: Boolean(disabled),
 
     /**
      * 有没有新版本。不是 force 的话一天最多问一次下载地址：结果记在家目录里，命令行和 App 共用，谁问过另一边就不用再问。
@@ -164,6 +166,7 @@ export function createUpdates({
      */
     async check({ force = false, runningApp = null } = {}) {
       const result = { fromSource: self === null, current: version, latest: null, checkedAt: null, problem: null };
+      if (disabled) return { ...result, disabled: true, available: false, behind: [] };
       if (self === null) return { ...result, available: false, behind: [] };
       const last = readCheck(paths);
       result.latest = parseVersion(last?.latest);
@@ -211,6 +214,7 @@ export function createUpdates({
      * @throws {LocalizedError} 没换成（原因在 update.json 里也记了一份）
      */
     async run({ by, report = () => {} }) {
+      if (disabled) throw new LocalizedError(msg("update.disabled"));
       if (self === null) throw new LocalizedError(msg("update.fromSource", { dir: packageDir }));
       const unlock = acquireLock(paths, { pid, alive });
       const record = { state: "running", phase: "checking", by, pid, startedAt: now().toISOString() };

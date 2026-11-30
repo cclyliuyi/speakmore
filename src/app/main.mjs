@@ -222,7 +222,7 @@ const CAPTION_HEIGHT = 44;
 const LOOKUP_CUSTOM_KEY = "lookupcustom";
 const LOOKUP_CUSTOM_KEY_ENV = "SPEAKMORE_LOOKUP_CUSTOM_API_KEY";
 /** 关于里"在 GitHub 上看"打开的地方 */
-const HOMEPAGE = "https://github.com/zephyr4123/speakmore";
+const HOMEPAGE = "https://github.com/cclyliuyi/speakmore";
 /** 这台机器是哪类芯片：本地模型的实测按它挑（models/catalog.mjs 的 CHIPS） */
 const CHIP = chipOf();
 /** 主窗口的大小，照原版（targets/typeless 的 hub 窗口：1080×750，最小 988×685） */
@@ -477,6 +477,7 @@ async function main() {
       version: app.getVersion(),
       instance: createInstance({ paths: PATHS }),
       stdio: "ignore",
+      disabled: !process.env.SPEAKMORE_INSTALL_BASE,
     }),
     version: app.getVersion(),
     launch: launchUpdate,

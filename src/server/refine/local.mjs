@@ -43,7 +43,7 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
         purpose: "dictation",
         audioId,
         provider: "local",
-        model,
+        model: transcriber?.model ?? model,
         inputTokens: 0,
         audioTokens: 0,
         cachedTokens: 0,

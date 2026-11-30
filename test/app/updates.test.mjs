@@ -257,3 +257,39 @@ test("update.json 读不了（权限、被占着）：App 照常起来，当没�
   assert.equal(appUpdates.describe().progress, null);
   assert.equal(appUpdates.afterLaunch(), false);
 });
+
+test("关闭上游自动更新时（disabled=true）：不查、不定时器轮询、不标有新版本，点击更新直接报定制版提示", async () => {
+  const kernel = fakeKernel({ check: AVAILABLE, progress: { state: "failed", version: "0.10.1", problem: "x" } });
+  kernel.disabled = true;
+  const timers = fakeTimers();
+  let launched = 0;
+  const appUpdates = createAppUpdates({
+    updates: kernel,
+    version: "0.23.1",
+    launch: () => {
+      launched += 1;
+      return new EventEmitter();
+    },
+    onChange() {},
+    log: quietLog,
+    logFile: "/tmp/main.log",
+    now: () => NOW,
+    every: timers.every,
+    stopEvery: timers.stopEvery,
+  });
+
+  assert.equal(appUpdates.afterLaunch(), false);
+  await new Promise(setImmediate);
+  assert.deepEqual(kernel.checks, []);
+  assert.equal(timers.count(), 0);
+  const checked = await appUpdates.check();
+  assert.equal(checked.disabled, true);
+  assert.equal(checked.available, false);
+  assert.equal(checked.progress, null);
+  assert.deepEqual(kernel.checks, []);
+  assert.throws(
+    () => appUpdates.start(),
+    (error) => error.problem.key === "preferences.update.disabled",
+  );
+  assert.equal(launched, 0);
+});

@@ -191,3 +191,20 @@ test("每一段带上随时间怎么走：今天按钟头、本月按天排满�
   assert.equal(gemini.key, "gemini/gemini-3.6-flash");
   assert.equal(report.month.series.buckets[13].models[gemini.key], 0.002);
 });
+
+test("本机 Qwen3-ASR 1.7B 记账进入 usageReport 时，解析为模型全名、通义图标与本机免费项", () => {
+  const now = new Date(2026, 10, 30, 10, 0);
+  const history = fakeHistory({
+    [new Date(2026, 10, 1).toISOString()]: {
+      ...totals({ calls: 1, dictations: 1, costUsd: 0 }),
+      models: [{ provider: "local", model: "qwen3-asr-1.7b-q8", ...totals({ calls: 1, dictations: 1, costUsd: 0 }) }],
+    },
+  });
+  const report = usageReport(history, { now });
+  const [qwen17] = report.month.models;
+  assert.equal(qwen17.name, "Qwen3-ASR 1.7B (Q8_0)");
+  assert.equal(qwen17.icon, "qwen");
+  assert.equal(qwen17.local, true);
+  assert.equal(qwen17.costUsd, 0);
+  assert.equal(qwen17.key, "local/qwen3-asr-1.7b-q8");
+});

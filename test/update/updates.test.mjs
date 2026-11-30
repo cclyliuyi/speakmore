@@ -47,6 +47,7 @@ function setup({
   packageDir = paths.appDir,
   now = () => NOW,
   progress = false,
+  disabled = false,
 } = {}) {
   const steps = [];
   const phases = [];
@@ -90,6 +91,7 @@ function setup({
     now,
     pid: 999_999,
     progress,
+    disabled,
     release: {
       async channel() {
         steps.push("channel");
@@ -596,4 +598,19 @@ test("更新（Windows）：install.ps1 原地切到拼好的那个版本以后�
     "0.2.0",
     "current 指着的新版本还在",
   );
+});
+
+test("关闭上游自动更新（disabled=true）：check 不请求 channel，run 直接报错拒绝覆盖", async () => {
+  const { updates, steps } = setup({ disabled: true, latest: "v9.9.9" });
+  assert.equal(updates.disabled, true);
+  const res = await updates.check({ force: true });
+  assert.deepEqual(steps, []);
+  assert.equal(res.disabled, true);
+  assert.equal(res.available, false);
+  assert.deepEqual(res.behind, []);
+  await assert.rejects(
+    () => updates.run({ by: "cli" }),
+    (err) => err?.problem?.key === "update.disabled",
+  );
+  assert.deepEqual(steps, []);
 });

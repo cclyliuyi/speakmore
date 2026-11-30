@@ -44,6 +44,9 @@ export function describeUpdate(update, t) {
   const view = { tone: "", icon: null, action: "check", label: check, primary: false, busy: false };
   const { progress, current, latest } = update;
   if (update.fromSource) return { ...view, text: t("preferences.update.fromSource"), action: null };
+  if (update.disabled) {
+    return { ...view, text: t("preferences.update.disabled", { version: current }), action: null };
+  }
   if (progress?.state === "running") {
     const text =
       progress.by === "cli"
@@ -111,9 +114,12 @@ export function describeUpdate(update, t) {
   return { ...view, text: t("preferences.update.upToDate", { version: current }), tone: "ok", icon: "i-check" };
 }
 
-/** 设置菜单、侧栏的设置图标上要不要标个点：有新版本，或者上一次更新没成（正在更新时不标） */
+/** 设置菜单、侧栏的设置图标上要不要标个点：有新版本，或者上一次更新没成（正在更新或禁用更新时不标） */
 export const updateFlagged = (update) =>
-  Boolean(update) && update.progress?.state !== "running" && (update.available || update.progress?.state === "failed");
+  Boolean(update) &&
+  !update.disabled &&
+  update.progress?.state !== "running" &&
+  (update.available || update.progress?.state === "failed");
 
 function lastPane() {
   try {

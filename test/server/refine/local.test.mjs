@@ -265,3 +265,40 @@ test("两跳路由：仅第一跳按上下文和纠错目标词动态排序热�
   assert.deepEqual(seen.polished[0].options.vocabulary, vocabulary);
   assert.deepEqual(seen.polished[0].options.corrections, corrections);
 });
+
+test("切换本地模型后记账随 transcriber.model 动态更新；云端转写（model 为 null）不记 local", async () => {
+  let activeModel = "qwen3-asr-0.6b-q8";
+  const calls = [];
+  const base = parts();
+  const dynamicTranscriber = {
+    get model() {
+      return activeModel;
+    },
+    transcribe: base.transcriber.transcribe,
+  };
+  const local = createLocalRefiner({
+    transcriber: dynamicTranscriber,
+    polisher: base.polisher,
+    log: recordingLog(),
+    decode: base.decode,
+    model: "qwen3-asr-0.6b-q8",
+    onCall: (call) => calls.push(call),
+  });
+  activeModel = "qwen3-asr-1.7b-q8";
+  await local.refine(Buffer.from("x"), { task: DICTATION, mimeType: "audio/webm", audioId: "sw-1" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].provider, "local");
+  assert.equal(calls[0].model, "qwen3-asr-1.7b-q8");
+
+  const cloudCalls = [];
+  const cloud = createLocalRefiner({
+    transcriber: dynamicTranscriber,
+    polisher: base.polisher,
+    log: recordingLog(),
+    decode: base.decode,
+    model: null,
+    onCall: (call) => cloudCalls.push(call),
+  });
+  await cloud.refine(Buffer.from("x"), { task: DICTATION, mimeType: "audio/webm", audioId: "sw-2" });
+  assert.equal(cloudCalls.length, 0);
+});

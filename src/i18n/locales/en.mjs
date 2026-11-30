@@ -1039,6 +1039,7 @@ export default {
       checkFailed: "Couldn't check: {problem}",
       retry: "Try again",
       fromSource: "Running from source · Update with git pull",
+      disabled: "v{version} · Custom fork (upstream auto-updates disabled; sync via repository)",
       startFailed: "Couldn't start the update: {reason}",
     },
   },
@@ -1170,6 +1171,8 @@ export default {
   // Version checks and updates (src/update): both the command line and the app say these
   update: {
     fromSource: "This copy runs from source ({dir}): update it with git pull.",
+    disabled:
+      "This is a custom fork with upstream auto-updates disabled; sync via your repository and run the local upgrade script.",
     unreachable: "Couldn't reach {url}: {reason}",
     badVersion: "The download server returned a bad version number: {value}",
     badChannel: "The channel.json on the download server is invalid: {value}",

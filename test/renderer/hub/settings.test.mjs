@@ -111,12 +111,19 @@ test("软件更新：没成、没起来、检查失败都照实说；没成和�
   assert.deepEqual([check.text, check.action], ["检查失败：无法连接 u：r", "check"]);
   const source = describeUpdate({ ...IDLE, fromSource: true }, zh);
   assert.deepEqual([source.text, source.action], ["从源码运行 · 请用 git pull 更新", null]);
+  const disabled = describeUpdate({ ...IDLE, current: "0.23.1", disabled: true }, zh);
+  assert.deepEqual(
+    [disabled.text, disabled.action],
+    ["v0.23.1 · 个人定制版（已关闭上游自动更新，通过仓库同步升级）", null],
+  );
 });
 
 test("设置图标上标点：有新版本、上一次没成；正在更新时不标", () => {
   assert.equal(updateFlagged({ ...IDLE, available: true }), true);
   assert.equal(updateFlagged({ ...IDLE, progress: { state: "failed" } }), true);
   assert.equal(updateFlagged({ ...IDLE, available: true, progress: { state: "running" } }), false);
+  assert.equal(updateFlagged({ ...IDLE, disabled: true, available: true }), false);
+  assert.equal(updateFlagged({ ...IDLE, disabled: true, progress: { state: "failed" } }), false);
   assert.equal(updateFlagged(IDLE), false);
   assert.equal(updateFlagged(undefined), false);
 });

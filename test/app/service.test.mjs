@@ -592,6 +592,20 @@ test("local 的第一跳单独换：只换本地模型，不重新验证润色�
   assert.throws(() => native.switchTranscriber("sensevoice-small-q8"), /local/);
 });
 
+test("switchTranscriber 切换模型后，交给 createRefiner 的 transcriber.model 同步更新为新模型", async (t) => {
+  let seenTranscriber = null;
+  const { service } = await localService(t, {
+    createRefiner: async (options) => {
+      seenTranscriber = options.transcriber;
+      return throughTranscriber(options);
+    },
+  });
+  await service.useKey("ds-key");
+  assert.equal(seenTranscriber.model, "qwen3-asr-0.6b-q8");
+  service.switchTranscriber("qwen3-asr-1.7b-q8");
+  assert.equal(seenTranscriber.model, "qwen3-asr-1.7b-q8");
+});
+
 test("本地模型没装上时再选同一个：重新装载（重试的办法）；装好了再选同一个不重装", async (t) => {
   const { service, control } = await localService(t);
   control.fail(new Error("转写进程起不来"));
