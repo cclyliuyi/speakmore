@@ -382,6 +382,8 @@ export default {
       "livePreview": "開口說話時在懸浮條上顯示暫定的文字，每隔幾秒更新一次：只有本機識別才有，最終結果照舊交出去",
       "contextAware": "開口說話時讀取游標周圍文字與前臺視窗標題，幫助分辨人名、專業術語與語境；離線模式下不讀取",
       "autoLearn": "貼出文字後短時跟蹤你手動改錯的人名或專業詞，自動記入本機詞典",
+      "memoryResurfacing": "長段口述上屏後，後臺用本機輕量檢索撞庫歷史語音與授權筆記，命中時在懸浮條靜默提醒",
+      "memoryFolders": "授權只讀掃描的本地 Markdown / Obsidian 筆記資料夾（JSON 陣列），絕不修改原筆記檔案",
       "dockIcon": "Mac 的程式塢裡顯示不顯示 SpeakMore：on 顯示，off 只待在選單欄",
       "translate": {
         "to": "語音翻譯譯成什麼：一種或幾種語言（en、ja，逗號隔開），第一種是預設，懸浮條上能臨時換成別的幾種"
@@ -399,6 +401,7 @@ export default {
     "notText": "要是一段文字",
     "oneOf": "要是 {choices} 之一",
     "translateTargets": "要寫 1 到 {max} 種語言，比如 en 或 en,ja",
+    "memoryFoldersInvalid": "要是資料夾路徑的 JSON 陣列",
     "invalid": "{where} 寫的是 {value}，{reason}",
     "whereEnv": "環境變數 {variable}",
     "whereFile": "設定檔案 {file} 裡的 {name}",
@@ -597,6 +600,30 @@ export default {
       "keys": "配置金鑰",
       "retry": "重試",
       "translating": "翻譯中"
+    }
+  },
+  "memory": {
+    "capsule": {
+      "open": "展開",
+      "close": "關閉"
+    },
+    "card": {
+      "title": "跨時間語義共振",
+      "dictationSource": "歷史語音",
+      "markdownSource": "本地筆記",
+      "similarity": "相關度 {percent}%",
+      "prev": "上一條",
+      "next": "下一條",
+      "compare": "對比差異",
+      "comparing": "正在對比這次與上次的差異與遺漏約束…",
+      "compareModeLlm": "大模型對比",
+      "compareModeLocal": "本機離線快速對比",
+      "append": "補充到輸入框",
+      "appended": "已補充",
+      "copy": "複製",
+      "copied": "已複製",
+      "dismiss": "不相關",
+      "close": "關閉"
     }
   },
   "delivery": {
@@ -1151,6 +1178,24 @@ export default {
     "contextAwareFailed": "上下文開關未能更改：{reason}",
     "autoLearn": "自動學習修改後的新詞入詞典",
     "autoLearnFailed": "自動學習開關未能更改：{reason}",
+    "memoryResurfacing": "跨時間語義共振（事中喚醒）",
+    "memoryResurfacingFailed": "語義共振開關未能更改：{reason}",
+    "memory": {
+      "title": "跨時間記憶與授權筆記",
+      "safetyNote": "嚴格只讀掃描 Markdown（.md / .markdown），絕不寫入或修改你的筆記目錄；索引僅儲存在 SpeakMore 資料目錄（memory.db）。",
+      "stats": "已索引 {dictations} 條歷史語音 · {files} 篇筆記（{chunks} 個片段）",
+      "addFolder": "授權筆記資料夾…",
+      "rescan": "重新掃描",
+      "clear": "清空索引",
+      "empty": "尚未授權本地筆記資料夾（仍會檢索你的歷史語音記錄）",
+      "removeFolder": "移除",
+      "pickTitle": "選擇要只讀檢索的筆記資料夾",
+      "pickButton": "授權讀取",
+      "scanning": "正在後臺掃描並建立輕量向量索引…",
+      "scanned": "掃描完成：{files} 篇筆記（本次更新 {updated} 篇）",
+      "cleared": "已清空全部記憶索引（原筆記檔案未受任何影響）",
+      "failed": "記憶設定操作失敗：{reason}"
+    },
     "openAtLogin": "開機啟動",
     "dockIcon": "在程式塢中顯示",
     "dockIconFailed": "程式塢設定未能更改：{reason}",

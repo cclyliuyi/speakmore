@@ -63,10 +63,20 @@ test("没有文件也没有环境变量时全用默认值", () => {
     livePreview: { value: "on", source: "default" },
     contextAware: { value: "on", source: "default" },
     autoLearn: { value: "on", source: "default" },
+    memoryResurfacing: { value: "on", source: "default" },
+    memoryFolders: { value: "[]", source: "default" },
     dockIcon: { value: "on", source: "default" },
     theme: { value: "ink", source: "default" },
     language: { value: "system", source: "default" },
   });
+});
+
+test("memoryFolders 校验 JSON 字符串数组并去重规整", () => {
+  assert.equal(saveSetting(file, "memoryFolders", '["E:/Notes", " E:/Notes ", ""]').value, '["E:/Notes"]');
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).memoryFolders, ["E:/Notes"]);
+  for (const bad of ["not-json", '{"a":1}', "[123]"]) {
+    assert.throws(() => saveSetting(file, "memoryFolders", bad), LocalizedError, bad);
+  }
 });
 
 test("语音翻译译成什么：一个、逗号隔开的几个、JSON 数组都认，规整成去重的 id 列表、文件里存成数组；第一种是默认", () => {

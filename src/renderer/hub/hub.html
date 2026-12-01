@@ -498,6 +498,25 @@
             <input type="checkbox" class="switch" id="auto-learn" />
           </div>
           <p class="setting-note" id="auto-learn-note" role="status" hidden></p>
+          <div class="setting">
+            <label class="setting-title" for="memory-resurfacing" data-i18n="preferences.memoryResurfacing">Ambient memory resurfacing</label>
+            <input type="checkbox" class="switch" id="memory-resurfacing" />
+          </div>
+          <p class="setting-note" id="memory-resurfacing-note" role="status" hidden></p>
+          <div class="setting memory-block" id="memory-folders-block">
+            <div class="setting-text">
+              <p class="setting-title" data-i18n="preferences.memory.title">Memory &amp; Authorized Notes</p>
+              <p class="setting-desc" data-i18n="preferences.memory.safetyNote">Strictly read-only scan of Markdown (.md / .markdown) files. Your note folders are never written to or modified; index lives solely in SpeakMore's data directory (memory.db).</p>
+              <p class="setting-desc" id="memory-stats"></p>
+              <ul class="memory-folders" id="memory-folders"></ul>
+              <div class="memory-actions">
+                <button type="button" class="button small" id="memory-add-folder" data-i18n="preferences.memory.addFolder">Authorize folder…</button>
+                <button type="button" class="button small" id="memory-rescan" data-i18n="preferences.memory.rescan">Rescan</button>
+                <button type="button" class="button small" id="memory-clear" data-i18n="preferences.memory.clear">Clear index</button>
+              </div>
+              <p class="setting-note" id="memory-note" role="status" hidden></p>
+            </div>
+          </div>
           <!-- 从终端启动时登记不了开机启动，整行不显示 -->
           <div class="setting" id="open-at-login-row">
             <label class="setting-title" for="open-at-login" data-i18n="preferences.openAtLogin">Launch at login</label>

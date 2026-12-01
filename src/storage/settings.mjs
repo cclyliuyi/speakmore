@@ -299,6 +299,17 @@ export const SETTINGS = {
   contextAware: shownSetting("SPEAKMORE_CONTEXT_AWARE"),
   // 贴字后短时跟踪用户手动修正（人名/专有词改写），自动记入本机词典（默认开启）
   autoLearn: shownSetting("SPEAKMORE_AUTO_LEARN"),
+  // 跨时间语义共振：长段口述后静默检索历史语音与授权笔记（默认开启）
+  memoryResurfacing: shownSetting("SPEAKMORE_MEMORY_RESURFACING"),
+  // 授权只读扫描的本地 Markdown / Obsidian 笔记文件夹列表（JSON 字符串数组）
+  memoryFolders: {
+    env: "SPEAKMORE_MEMORY_FOLDERS",
+    json: true,
+    default: "[]",
+    choices: null,
+    parse: parseMemoryFolders,
+    store: (value) => JSON.parse(value),
+  },
   // Mac 的程序坞里显示不显示：显示时和别的应用一样，有启动动画、运行中的小点，⌘Tab 切得过去；关掉就只待在菜单栏。
   // 别的系统没有程序坞，这项不起作用
   dockIcon: shownSetting("SPEAKMORE_DOCK_ICON"),
@@ -331,6 +342,21 @@ function parseTranslateTargets(text) {
     throw new LocalizedError(msg("settings.translateTargets", { max: MAX_TRANSLATE_TARGETS }));
   }
   return JSON.stringify(ids);
+}
+
+/** 授权扫描的本地笔记文件夹列表：JSON 数组，去重、去掉空白项 */
+function parseMemoryFolders(text) {
+  let items;
+  try {
+    items = JSON.parse(text);
+  } catch {
+    throw new LocalizedError(msg("settings.memoryFoldersInvalid"));
+  }
+  if (!Array.isArray(items) || items.some((item) => typeof item !== "string")) {
+    throw new LocalizedError(msg("settings.memoryFoldersInvalid"));
+  }
+  const unique = [...new Set(items.map((item) => item.trim()).filter(Boolean))];
+  return JSON.stringify(unique);
 }
 
 /**

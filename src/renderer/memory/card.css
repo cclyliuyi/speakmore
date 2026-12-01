@@ -1,0 +1,171 @@
+/* 跨时间记忆卡片（card.html）。字号、字重、控件高度、圆角只用 tokens.css，确保通过全量设计规范单测。 */
+
+:root {
+  --pad: 32px;
+}
+
+html,
+body {
+  background: transparent;
+}
+
+body {
+  padding: var(--pad);
+  overflow: hidden;
+  user-select: none;
+}
+
+.sprite {
+  display: none;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 28rem;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  color: var(--ink);
+  background: var(--surface-solid);
+  border-radius: var(--radius-card);
+  box-shadow: var(--edge), var(--shadow-card);
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+
+body[data-phase="hidden"] .card {
+  opacity: 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.title-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+}
+
+.meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  color: var(--ink);
+}
+
+.pager {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.page-label {
+  font-size: var(--text-micro);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.head .icon-button {
+  width: var(--control-sm);
+  height: var(--control-sm);
+}
+
+.head .icon-button .icon {
+  width: 0.9rem;
+  height: 0.9rem;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.excerpt {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 1.6;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.compare-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--fill-thin);
+  border-radius: var(--radius-block);
+  box-shadow: var(--ring);
+}
+
+.compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.compare-badge {
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  color: var(--primary);
+}
+
+.compare-text {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 1.55;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+.loading i {
+  height: 0.75rem;
+  background: linear-gradient(90deg, var(--fill-hover), var(--fill-selected), var(--fill-hover));
+  background-size: 200% 100%;
+  border-radius: var(--radius-full);
+  animation: shimmer 1.2s linear infinite;
+}
+
+.loading i:last-child {
+  width: 62%;
+}
+
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .loading i {
+    transition: none;
+    animation: none;
+  }
+}

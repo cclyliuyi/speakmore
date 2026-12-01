@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'" />
+    <title>SpeakMore Memory</title>
+    <link rel="stylesheet" href="../shared/tokens.css" />
+    <link rel="stylesheet" href="../shared/window.css" />
+    <link rel="stylesheet" href="card.css" />
+  </head>
+  <body data-phase="hidden">
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12" /></symbol>
+      <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
+      <symbol id="i-sparkles" viewBox="0 0 24 24">
+        <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect width="14" height="14" x="8" y="8" rx="2" />
+        <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5" /></symbol>
+      <symbol id="i-thumbs-down" viewBox="0 0 24 24">
+        <path d="M17 14V2M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z" />
+      </symbol>
+    </svg>
+
+    <article class="card" id="card" role="dialog" aria-live="polite">
+      <header class="head">
+        <div class="title-group">
+          <span class="tag" id="source-tag"></span>
+          <span class="meta" id="meta-text"></span>
+          <span class="tag" id="score-tag"></span>
+        </div>
+        <div class="pager" id="pager" hidden>
+          <button type="button" class="icon-button" id="prev" tabindex="-1" data-region="prev" aria-label="Previous" data-i18n-aria-label="memory.card.prev">
+            <svg class="icon" aria-hidden="true"><use href="#i-chevron-left" /></svg>
+          </button>
+          <span class="page-label" id="page-label"></span>
+          <button type="button" class="icon-button" id="next" tabindex="-1" data-region="next" aria-label="Next" data-i18n-aria-label="memory.card.next">
+            <svg class="icon" aria-hidden="true"><use href="#i-chevron-right" /></svg>
+          </button>
+        </div>
+        <button type="button" class="icon-button" id="close" tabindex="-1" data-region="close" aria-label="Close" data-i18n-aria-label="memory.card.close">
+          <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+        </button>
+      </header>
+
+      <div class="body" id="body">
+        <p class="excerpt" id="excerpt"></p>
+        <section class="compare-box" id="compare-box" hidden>
+          <div class="compare-head">
+            <span class="compare-badge" id="compare-badge"></span>
+          </div>
+          <div class="loading" id="compare-loading" hidden><i></i><i></i><i></i></div>
+          <p class="compare-text" id="compare-text" hidden></p>
+        </section>
+      </div>
+
+      <footer class="foot">
+        <span class="button small primary" id="compare" data-region="compare">
+          <svg class="icon" aria-hidden="true"><use href="#i-sparkles" /></svg>
+          <span id="compare-label" data-i18n="memory.card.compare">Compare diff</span>
+        </span>
+        <span class="button small" id="append" data-region="append">
+          <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+          <span id="append-label" data-i18n="memory.card.append">Append to input</span>
+        </span>
+        <span class="button small" id="copy" data-region="copy">
+          <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>
+          <span id="copy-label" data-i18n="memory.card.copy">Copy</span>
+        </span>
+        <span class="button small" id="dismiss" data-region="dismiss">
+          <svg class="icon" aria-hidden="true"><use href="#i-thumbs-down" /></svg>
+          <span data-i18n="memory.card.dismiss">Not related</span>
+        </span>
+      </footer>
+    </article>
+    <script type="module" src="card.mjs"></script>
+  </body>
+</html>

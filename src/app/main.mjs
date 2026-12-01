@@ -39,6 +39,7 @@ import { sizeText } from "../models/describe.mjs";
 import { createLocalModels, freeBytesAt } from "../models/library.mjs";
 import { presetsFor } from "../models/presets.mjs";
 import { createMove, settleMove } from "../move/index.mjs";
+import { createChatClient } from "../server/chat/client.mjs";
 import { CHAT_VENDORS, formatChatChoice } from "../server/chat/vendors.mjs";
 import { describeRoute, keyVendorOf, MODES, taskProblem } from "../server/modes.mjs";
 import { formatModelChoice, PROVIDERS } from "../server/providers/index.mjs";
@@ -53,6 +54,7 @@ import { ensureHome, installedHomeOf, keyFile, oldAppKeyFile, resolvePaths } fro
 import {
   ACCELERATIONS,
   LOCAL_MODEL_MEMORY,
+  lookupOf,
   MAX_TRANSLATE_TARGETS,
   overridingEnv,
   patchSettings,
@@ -84,6 +86,8 @@ import { createCardWindow } from "./lookup/card-window.mjs";
 import { createLookup } from "./lookup/controller.mjs";
 import { createLookupEngine } from "./lookup/engine.mjs";
 import { createLookupSetup } from "./lookup/setup.mjs";
+import { createMemoryCardWindow } from "./memory/card-window.mjs";
+import { createMemoryController } from "./memory/controller.mjs";
 import { describePlaza, loadPriceBook } from "./model-plaza.mjs";
 import { createModeSwitch } from "./modes.mjs";
 import { MOVE_TO, startMoveWindow } from "./move-window.mjs";
@@ -753,8 +757,9 @@ async function main() {
     });
     // "点了按钮没反应"时先看这条：位置对不对得上屏幕上画的那两个圆
     log.info("bar_capture", { regions: onScreen });
-    // 开始说话了：划词卡片收起，截取归悬浮条（卡片刚开、还没报位置时也收）
+    // 开始说话了：划词卡片、记忆卡片收起，截取归悬浮条（卡片刚开、还没报位置时也收）
     if (lookup.open) lookup.close("dictation");
+    if (memory.open) memory.close("dictation");
     captureOwner = "bar";
     helper.capture(onScreen);
   });
@@ -812,6 +817,7 @@ async function main() {
     if (helperGeneration > 0) {
       recording.helperGone();
       lookup.close("helper");
+      memory.close("helper");
       captureOwner = null;
     }
     const generation = ++helperGeneration;
@@ -899,12 +905,18 @@ async function main() {
         recording.onRecording(event);
         break;
       case "click":
-        // 只在截着时才会有：听写进行中的悬浮条，或者开着的划词卡片
+        // 只在截着时才会有：听写进行中的悬浮条、划词卡片，或记忆卡片
         // 字段不能叫 event：日志这一条的名字就记在 event 里，会被盖掉
         log.info("captured_click", { id: event.id, to: captureOwner });
-        if (captureOwner !== "lookup") tellBar("input", event);
-        else if (event.id === "outside") lookup.outside();
-        else card.click(event.id);
+        if (captureOwner === "lookup") {
+          if (event.id === "outside") lookup.outside();
+          else card.click(event.id);
+        } else if (captureOwner === "memory") {
+          if (event.id === "outside") memory.onOutside();
+          else memoryCard.click(event.id);
+        } else {
+          tellBar("input", event);
+        }
         break;
       case "exit":
         helperState = "stopped";
@@ -914,6 +926,7 @@ async function main() {
         sessionGate.reset();
         // 没有小帮手就截不住卡片上的点击：卡片收起
         lookup.close("helper");
+        memory.close("helper");
         captureOwner = null;
         setBarControls(false);
         log.error("helper_exited", { code: event.code, signal: event.signal });
@@ -942,11 +955,16 @@ async function main() {
   /** 动作目录里的每种处理者（handler）：绑定事件交给谁 */
   const BINDING_HANDLERS = {
     session: onSessionKey,
-    // 只在截着时生效的（取消）：交给正在截的那一个，悬浮条或者划词卡片
+    // 只在截着时生效的（取消）：交给正在截的那一个，悬浮条、划词卡片或记忆卡片
     cancel: ({ event, fields, input }) => {
       log.info("key_event", { ...fields, to: captureOwner });
-      if (captureOwner !== "lookup") tellBar("input", input);
-      else if (event.event === "binding" && event.down) lookup.cancel();
+      if (captureOwner === "lookup") {
+        if (event.event === "binding" && event.down) lookup.cancel();
+      } else if (captureOwner === "memory") {
+        if (event.event === "binding" && event.down) memory.close("cancel");
+      } else {
+        tellBar("input", input);
+      }
     },
     // 划词翻译：按下就取选区、弹卡片（lookup/controller.mjs）
     lookup: ({ event, fields }) => {
@@ -977,7 +995,11 @@ async function main() {
   /** 录音会话的动作（语音输入、语音翻译）：交给悬浮条开始、结束、升级 */
   function onSessionKey({ event, action, fields, input }) {
     log.info("key_event", fields);
-    if (event.event === "binding" && event.down) editTracker.flush("new_dictation");
+    if (event.event === "binding" && event.down) {
+      editTracker.flush("new_dictation");
+      memory.close("dictation");
+      tellBar("memory:resonance", null);
+    }
     const blocker = summarizeSetup(currentSetup()).blocker ?? featureProblem(action);
     // 升级到另一个说话的功能（按着右⌥又按了空格）：带上是哪个，悬浮条把这一次直接换过去。
     // 升级到的做不了（离线方式下的语音翻译）就不带：这一次作废，紧跟着它自己的按下会说为什么
@@ -1066,6 +1088,7 @@ async function main() {
         lookup.close("dictation");
         return;
       }
+      if (memory.open) memory.close("lookup");
       captureOwner = "lookup";
       helper.capture(regions, { outside: true });
     },
@@ -1148,6 +1171,103 @@ async function main() {
     resolveSettings({ file: PATHS.settingsFile, env: process.env }).contextAware.value === "on";
   const currentAutoLearnSetting = () =>
     resolveSettings({ file: PATHS.settingsFile, env: process.env }).autoLearn.value === "on";
+  const currentMemoryResurfacingSetting = () =>
+    resolveSettings({ file: PATHS.settingsFile, env: process.env }).memoryResurfacing.value === "on";
+  const currentMemoryFolders = () =>
+    JSON.parse(resolveSettings({ file: PATHS.settingsFile, env: process.env }).memoryFolders.value);
+
+  async function compareViaModel({ system, user, signal }) {
+    const settings = resolveSettings({ file: PATHS.settingsFile, env: process.env });
+    const route = service?.route ?? ROUTE;
+    const candidates = [];
+    if (route.mode === "local" && route.polish) {
+      candidates.push({
+        choice: route.polish,
+        customUrl: route.customUrl ?? null,
+        customParams: route.customParams ?? null,
+        key: keys.keyOf(route.polish.vendor)?.apiKey ?? null,
+      });
+    }
+    const lookupCfg = lookupOf(settings);
+    if (lookupCfg?.choice) {
+      const key =
+        lookupCfg.choice.vendor === "custom"
+          ? (lookupCustomKeys.keyOf(LOOKUP_CUSTOM_KEY)?.apiKey ?? null)
+          : (keys.keyOf(lookupCfg.choice.vendor)?.apiKey ?? null);
+      candidates.push({
+        choice: lookupCfg.choice,
+        customUrl: lookupCfg.customUrl ?? null,
+        customParams: lookupCfg.customParams ?? null,
+        key,
+      });
+    }
+    const target = candidates.find((c) => c.key && (c.choice.vendor !== "custom" || c.customUrl));
+    if (!target) return null;
+    const { client } = await createChatClient({
+      choice: target.choice,
+      customUrl: target.customUrl,
+      customParams: target.customParams,
+      apiKey: target.key,
+    });
+    const reply = await client.complete({ system, user, signal });
+    return reply?.text ?? null;
+  }
+
+  const memoryCard = createMemoryCardWindow({
+    BrowserWindow,
+    screen,
+    ipcMain,
+    sourceDir,
+    webPreferences: popupPreferences,
+    windows: WINDOWS,
+    capture: (regions) => {
+      if (regions === null) {
+        if (captureOwner !== "memory") return;
+        captureOwner = null;
+        helper.release();
+        return;
+      }
+      if (captureOwner === "bar") {
+        memory.close("dictation");
+        return;
+      }
+      if (lookup.open) lookup.close("memory");
+      captureOwner = "memory";
+      helper.capture(regions, { outside: true });
+    },
+    onAct: (action) => memory.onCardAction(action),
+    onGone: () => memory.close("card_gone"),
+    log,
+  });
+
+  const memory = createMemoryController({
+    dbFile: PATHS.memoryDb,
+    isEnabled: () => !e2e && currentMemoryResurfacingSetting(),
+    folders: currentMemoryFolders,
+    readHistory: () =>
+      history
+        .list({ kinds: ["dictate"], limit: 5000 })
+        .filter((row) => row.status === "completed" && row.refinedText)
+        .map((row) => ({ id: row.id, text: row.refinedText, createdAt: row.createdAt })),
+    pushCapsule: (payload) => tellBar("memory:resonance", payload),
+    card: memoryCard,
+    paste: (text) => helper.paste(text),
+    copy: (text) => clipboard.writeText(text),
+    complete: compareViaModel,
+    log,
+  });
+
+  if (!e2e) {
+    setTimeout(() => {
+      memory
+        .syncAll()
+        .catch((error) => log.warn("memory_startup_sync_failed", { error: String(error?.message ?? error) }));
+    }, 1500);
+  }
+
+  ipcMain.on("memory:act", (_event, payload) => {
+    if (payload && typeof payload === "object") memory.onBarAction(payload);
+  });
 
   const editTracker = createEditTracker({
     readContext: () =>
@@ -1204,6 +1324,14 @@ async function main() {
     e2e?.onFinished({ delivered: payload.text, notice: result.notice });
     if (payload.kind === "dictate" && result.notice === null) {
       editTracker.track({ audioId: payload.audioId, text: payload.text });
+      memory
+        .onDelivered({
+          audioId: payload.audioId,
+          kind: payload.kind,
+          text: payload.text,
+          durationSeconds: payload.durationSeconds,
+        })
+        .catch((error) => log.warn("memory_delivered_failed", { error: String(error?.message ?? error) }));
     }
     return result;
   });
@@ -1386,6 +1514,8 @@ async function main() {
       livePreview: currentLivePreview(),
       contextAware: currentContextAwareSetting(),
       autoLearn: currentAutoLearnSetting(),
+      memoryResurfacing: currentMemoryResurfacingSetting(),
+      memory: { folders: currentMemoryFolders(), stats: memory.stats() },
       // 程序坞里显示不显示：只有 Mac 有程序坞，别处这一行不显示
       dockIcon: { supported: Boolean(app.dock), shown: currentDockIcon() },
       // 语音翻译译成哪几种（第一种是默认）、能选哪些、最多几种
@@ -1705,6 +1835,50 @@ async function main() {
     const variable = overridingEnv("autoLearn", process.env);
     return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
   });
+  // 设置 › 通用：跨时间语义共振开关与授权笔记文件夹管理（严格只读）
+  handle("setup:set-memory-resurfacing", (_event, wanted) => {
+    saveSetting(PATHS.settingsFile, "memoryResurfacing", wanted ? "on" : "off");
+    const value = currentMemoryResurfacingSetting();
+    if (!value) {
+      memory.close("disabled");
+      tellBar("memory:resonance", null);
+    }
+    log.info("memory_resurfacing_changed", { memoryResurfacing: value });
+    setupChanged();
+    const variable = overridingEnv("memoryResurfacing", process.env);
+    return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
+  });
+  handle("memory:add-folder", async () => {
+    const picked = await dialog.showOpenDialog(hubWindow ?? undefined, {
+      title: t("preferences.memory.pickTitle"),
+      buttonLabel: t("preferences.memory.pickButton"),
+      properties: ["openDirectory"],
+    });
+    if (picked.canceled || picked.filePaths.length === 0) return null;
+    const current = currentMemoryFolders();
+    const next = [...new Set([...current, ...picked.filePaths])];
+    saveSetting(PATHS.settingsFile, "memoryFolders", JSON.stringify(next));
+    const result = await memory.rescanFolders();
+    setupChanged();
+    return result;
+  });
+  handle("memory:remove-folder", async (_event, folder) => {
+    const next = currentMemoryFolders().filter((item) => item !== folder);
+    saveSetting(PATHS.settingsFile, "memoryFolders", JSON.stringify(next));
+    const result = await memory.rescanFolders();
+    setupChanged();
+    return result;
+  });
+  handle("memory:rescan", async () => {
+    const result = await memory.syncAll();
+    setupChanged();
+    return result;
+  });
+  handle("memory:clear", () => {
+    memory.clear();
+    setupChanged();
+    return { cleared: true };
+  });
   // 设置 › 通用：程序坞里显示不显示，当场换
   handle("setup:set-dock-icon", async (_event, wanted) => {
     saveSetting(PATHS.settingsFile, "dockIcon", wanted ? "on" : "off");
@@ -1775,6 +1949,7 @@ async function main() {
       refreshAppMenu();
       tellBar("locale:changed", locale);
       card.localeChanged(locale);
+      memoryCard.localeChanged(locale);
       if (hubWindow !== null) {
         if (hubTarget) hubWindow.loadFile(join(sourceDir, "renderer", "hub", "hub.html"), { query: hubTarget });
         else hubWindow.webContents.reload();
@@ -2026,6 +2201,8 @@ async function main() {
   });
   app.on("before-quit", () => {
     editTracker.cancel("quit");
+    memoryCard.destroy();
+    memory.dispose();
     rmSync(PATHS.pidFile, { force: true });
     // 先让小帮手的事件作废：它接下来的退出是我们自己关的，不该再报"按键监听停了"
     helperGeneration++;

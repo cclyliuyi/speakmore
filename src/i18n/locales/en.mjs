@@ -267,6 +267,10 @@ export default {
         "Whether SpeakMore reads text around your cursor and the active window title when dictation starts to improve names and technical terms (disabled in offline privacy mode)",
       autoLearn:
         "Whether SpeakMore watches briefly after pasting and automatically adds corrected names or technical terms to your local dictionary",
+      memoryResurfacing:
+        "After a long dictation is pasted, quietly check past voice logs and authorized local notes and show a gentle reminder on the voice bar when a strong match is found",
+      memoryFolders:
+        "Local Markdown / Obsidian note folders authorized for strictly read-only indexing (JSON array); original files are never modified",
       dockIcon: "Whether SpeakMore shows in the Mac Dock: on to show, off to stay in the menu bar only",
       lookup: {
         to: "What selection translation translates into: one language; the card can switch to another for one go",
@@ -287,6 +291,7 @@ export default {
     notText: "must be text",
     oneOf: "must be one of {choices}",
     translateTargets: "must list 1 to {max} languages, like en or en,ja",
+    memoryFoldersInvalid: "must be a JSON array of folder paths",
     invalid: "{where} is {value}: {reason}",
     whereEnv: "The {variable} env var",
     whereFile: "{name} in the settings file {file}",
@@ -491,6 +496,32 @@ export default {
       keys: "Add key",
       retry: "Retry",
       translating: "Translating",
+    },
+  },
+
+  // Ambient memory resurfacing (src/memory/, src/app/memory/)
+  memory: {
+    capsule: {
+      open: "Expand",
+      close: "Dismiss",
+    },
+    card: {
+      title: "Memory Resonance",
+      dictationSource: "Past dictation",
+      markdownSource: "Local note",
+      similarity: "{percent}% match",
+      prev: "Previous",
+      next: "Next",
+      compare: "Compare diff",
+      comparing: "Comparing differences and missed constraints…",
+      compareModeLlm: "AI comparison",
+      compareModeLocal: "Offline quick comparison",
+      append: "Append to input",
+      appended: "Appended",
+      copy: "Copy",
+      copied: "Copied",
+      dismiss: "Not related",
+      close: "Close",
     },
   },
 
@@ -992,6 +1023,25 @@ export default {
     contextAwareFailed: "Context awareness setting not changed: {reason}",
     autoLearn: "Auto-learn edits into dictionary",
     autoLearnFailed: "Auto-learn setting not changed: {reason}",
+    memoryResurfacing: "Ambient memory resurfacing",
+    memoryResurfacingFailed: "Memory resurfacing setting not changed: {reason}",
+    memory: {
+      title: "Memory & Authorized Notes",
+      safetyNote:
+        "Strictly read-only scan of Markdown (.md / .markdown) files. Your note folders are never written to or modified; index lives solely in SpeakMore's data directory (memory.db).",
+      stats: "Indexed {dictations} past dictations · {files} notes ({chunks} chunks)",
+      addFolder: "Authorize folder…",
+      rescan: "Rescan",
+      clear: "Clear index",
+      empty: "No local note folders authorized yet (past voice dictations are still searchable)",
+      removeFolder: "Remove",
+      pickTitle: "Choose a note folder for read-only indexing",
+      pickButton: "Authorize",
+      scanning: "Scanning and indexing in the background…",
+      scanned: "Scan complete: {files} notes ({updated} updated)",
+      cleared: "Memory index cleared (your original note files were untouched)",
+      failed: "Memory operation failed: {reason}",
+    },
     openAtLogin: "Launch at login",
     dockIcon: "Show in Dock",
     dockIconFailed: "Dock setting not changed: {reason}",

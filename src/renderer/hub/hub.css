@@ -1487,6 +1487,59 @@
   color: var(--problem);
 }
 
+.memory-block {
+  align-items: flex-start;
+}
+
+.setting-desc {
+  margin: 0;
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.memory-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-folder-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0.375rem 0.625rem;
+  background: var(--fill-thin);
+  border-radius: var(--radius-block);
+  box-shadow: var(--ring);
+}
+
+.memory-folder-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--ink);
+}
+
+.memory-folder-empty {
+  font-size: var(--text-micro);
+  color: var(--ink-2);
+}
+
+.memory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: 0.25rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nav-item,
   .menu-item,

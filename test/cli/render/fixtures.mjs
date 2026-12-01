@@ -62,6 +62,8 @@ export const settings = {
   livePreview: { value: "on", source: "default" },
   contextAware: { value: "on", source: "default" },
   autoLearn: { value: "on", source: "default" },
+  memoryResurfacing: { value: "on", source: "default" },
+  memoryFolders: { value: "[]", source: "default" },
   dockIcon: { value: "on", source: "default" },
   theme: { value: "ink", source: "default" },
   language: { value: "system", source: "default" },

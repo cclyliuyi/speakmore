@@ -105,6 +105,19 @@ contextBridge.exposeInMainWorld("speakmore", {
   setContextAware: (on) => ipcRenderer.invoke("setup:set-context-aware", on),
   // 贴字后自动记录手动改错的新词到词典：开 / 关
   setAutoLearn: (on) => ipcRenderer.invoke("setup:set-auto-learn", on),
+  // 跨时间语义共振：开关、笔记文件夹只读授权与索引管理
+  setMemoryResurfacing: (on) => ipcRenderer.invoke("setup:set-memory-resurfacing", on),
+  addMemoryFolder: () => ipcRenderer.invoke("memory:add-folder"),
+  removeMemoryFolder: (folder) => ipcRenderer.invoke("memory:remove-folder", folder),
+  rescanMemory: () => ipcRenderer.invoke("memory:rescan"),
+  clearMemoryIndex: () => ipcRenderer.invoke("memory:clear"),
+  onMemoryResonance: (callback) => ipcRenderer.on("memory:resonance", (_event, payload) => callback(payload)),
+  memoryAct: (payload) => ipcRenderer.send("memory:act", payload),
+  onMemoryCardView: (callback) => ipcRenderer.on("memory:card-view", (_event, view) => callback(view)),
+  onMemoryCardClick: (callback) => ipcRenderer.on("memory:card-click", (_event, id) => callback(id)),
+  memoryCardLayout: (layout) => ipcRenderer.send("memory:card-layout", layout),
+  memoryCardAct: (action) => ipcRenderer.send("memory:card-act", action),
+  memoryCardScroll: (on) => ipcRenderer.send("memory:card-scroll", on),
   // Mac 的程序坞里显示不显示：开 / 关
   setDockIcon: (on) => ipcRenderer.invoke("setup:set-dock-icon", on),
   // 本机模型：用户点了才下载；取消、删除（正在用的删不了）

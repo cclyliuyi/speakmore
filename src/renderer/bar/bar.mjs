@@ -40,6 +40,7 @@ const ui = createBarUi({
   keys: hintKeys(),
   t,
   onPick: pick,
+  onMemory: (action, capsule) => window.speakmore.memoryAct({ action, id: capsule.id }),
 });
 ui.setControls(barControls);
 ui.setHintShown(barHint === "on");
@@ -293,4 +294,13 @@ window.speakmore.onNotice((message) => {
   if (state.phase !== Phase.IDLE && state.phase !== Phase.ERROR) return;
   state = { ...state, phase: Phase.IDLE, message };
   ui.show(viewOf(state, state.phase), t.text(message));
+});
+
+window.speakmore.onMemoryResonance?.((capsule) => {
+  if (state.phase === Phase.STARTING || state.phase === Phase.RECORDING || state.phase === Phase.FINISHING) return;
+  if (capsule === null) {
+    ui.clearMemory();
+    return;
+  }
+  ui.showMemory(capsule);
 });

@@ -1,0 +1,385 @@
+import { createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { decodeVector, encodeVector, hybridScore, LOCAL_EMBED_MODEL } from "./embedder.mjs";
+import { chunkMarkdown, scanMarkdownFolder } from "./markdown.mjs";
+
+// 跨时间语义共振的独立向量存储（<SPEAKMORE_HOME>/data/memory.db）。
+// 独立于 history.db，不会影响现有历史表的版本迁移和回退。
+
+const SCHEMA_VERSION = 1;
+const MIN_INDEX_CHARS = 25;
+const MAX_LOCAL_SCAN_CHUNKS = 8000;
+
+function migrate(db) {
+  const { user_version: current } = db.prepare("PRAGMA user_version").get();
+  if (current === SCHEMA_VERSION) return;
+  if (current > SCHEMA_VERSION) {
+    throw new Error(`memory.db 版本过新（${current} > ${SCHEMA_VERSION}）`);
+  }
+  db.exec("BEGIN");
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS memory_chunks (
+        id         TEXT PRIMARY KEY,
+        source     TEXT NOT NULL,
+        source_id  TEXT NOT NULL,
+        folder     TEXT,
+        title      TEXT NOT NULL,
+        heading    TEXT,
+        content    TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        model      TEXT NOT NULL,
+        dim        INTEGER NOT NULL,
+        vec        BLOB NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS memory_chunks_source ON memory_chunks (source, source_id);
+      CREATE INDEX IF NOT EXISTS memory_chunks_folder ON memory_chunks (folder);
+
+      CREATE TABLE IF NOT EXISTS memory_files (
+        folder     TEXT NOT NULL,
+        file_path  TEXT PRIMARY KEY,
+        mtime_ms   REAL NOT NULL,
+        size       INTEGER NOT NULL,
+        sha256     TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS memory_dismissed (
+        current_hash TEXT NOT NULL,
+        chunk_id     TEXT NOT NULL,
+        created_at   TEXT NOT NULL,
+        PRIMARY KEY (current_hash, chunk_id)
+      );
+    `);
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+const hashText = (text) =>
+  createHash("sha256")
+    .update(String(text ?? "").trim())
+    .digest("hex")
+    .slice(0, 24);
+
+/**
+ * 打开或新建 memory.db。
+ * @param {string} dbFile
+ */
+export function openMemoryStore(dbFile) {
+  mkdirSync(dirname(dbFile), { recursive: true });
+  const db = new DatabaseSync(dbFile);
+  db.exec("PRAGMA busy_timeout = 2000");
+  migrate(db);
+
+  const upsertChunk = db.prepare(`
+    INSERT INTO memory_chunks (id, source, source_id, folder, title, heading, content, created_at, model, dim, vec)
+    VALUES (:id, :source, :sourceId, :folder, :title, :heading, :content, :createdAt, :model, :dim, :vec)
+    ON CONFLICT(id) DO UPDATE SET
+      source = excluded.source,
+      source_id = excluded.source_id,
+      folder = excluded.folder,
+      title = excluded.title,
+      heading = excluded.heading,
+      content = excluded.content,
+      created_at = excluded.created_at,
+      model = excluded.model,
+      dim = excluded.dim,
+      vec = excluded.vec
+  `);
+
+  const hasChunkWithModel = db.prepare("SELECT 1 FROM memory_chunks WHERE id = ? AND model = ? LIMIT 1");
+  const deleteBySourceId = db.prepare("DELETE FROM memory_chunks WHERE source = ? AND source_id = ?");
+  const deleteByFolder = db.prepare("DELETE FROM memory_chunks WHERE folder = ?");
+  const deleteFileByPath = db.prepare("DELETE FROM memory_files WHERE file_path = ?");
+  const deleteFilesByFolder = db.prepare("DELETE FROM memory_files WHERE folder = ?");
+  const listFilesInFolder = db.prepare(
+    "SELECT file_path AS filePath, mtime_ms AS mtimeMs, size, sha256 FROM memory_files WHERE folder = ?",
+  );
+  const listAllFolders = db.prepare("SELECT DISTINCT folder FROM memory_files");
+  const upsertFile = db.prepare(`
+    INSERT INTO memory_files (folder, file_path, mtime_ms, size, sha256, updated_at)
+    VALUES (:folder, :filePath, :mtimeMs, :size, :sha256, :updatedAt)
+    ON CONFLICT(file_path) DO UPDATE SET
+      folder = excluded.folder,
+      mtime_ms = excluded.mtime_ms,
+      size = excluded.size,
+      sha256 = excluded.sha256,
+      updated_at = excluded.updated_at
+  `);
+  const insertDismissed = db.prepare(`
+    INSERT OR IGNORE INTO memory_dismissed (current_hash, chunk_id, created_at)
+    VALUES (?, ?, ?)
+  `);
+  const listDismissed = db.prepare("SELECT chunk_id AS chunkId FROM memory_dismissed WHERE current_hash = ?");
+  const selectCandidates = db.prepare(
+    `SELECT id, source, source_id AS sourceId, folder, title, heading, content, created_at AS createdAt, model, dim, vec
+     FROM memory_chunks
+     ORDER BY created_at DESC
+     LIMIT ?`,
+  );
+
+  return {
+    /**
+     * 为单条语音输入建索引（太短的不建）。
+     */
+    async indexDictation({ id, text, createdAt, embedder }) {
+      const cleaned = String(text ?? "").trim();
+      if (!id || cleaned.length < MIN_INDEX_CHARS) return false;
+      const chunkId = `dictate:${id}`;
+      if (hasChunkWithModel.get(chunkId, embedder.model)) return false;
+
+      const { model, vec } = await embedder.embed(cleaned);
+      upsertChunk.run({
+        id: chunkId,
+        source: "dictation",
+        sourceId: id,
+        folder: null,
+        title: "语音记录",
+        heading: null,
+        content: cleaned,
+        createdAt: createdAt ?? new Date().toISOString(),
+        model,
+        dim: vec.length,
+        vec: encodeVector(vec),
+      });
+      return true;
+    },
+
+    /**
+     * 增量补建历史语音索引（仅补尚未按当前模型建索引的记录）。
+     * @param {Array<{ id: string, text: string, createdAt: string }>} entries
+     */
+    async syncHistory(entries, { embedder }) {
+      const pending = entries.filter((entry) => {
+        const cleaned = String(entry?.text ?? "").trim();
+        if (!entry?.id || cleaned.length < MIN_INDEX_CHARS) return false;
+        return !hasChunkWithModel.get(`dictate:${entry.id}`, embedder.model);
+      });
+      if (pending.length === 0) return { indexed: 0 };
+
+      const batchSize = embedder.isLocal ? 64 : 16;
+      let indexed = 0;
+      for (let i = 0; i < pending.length; i += batchSize) {
+        const batch = pending.slice(i, i + batchSize);
+        const embedded = await embedder.embedBatch(batch.map((e) => e.text.trim()));
+        db.exec("BEGIN");
+        try {
+          for (let j = 0; j < batch.length; j++) {
+            const entry = batch[j];
+            const { model, vec } = embedded[j];
+            upsertChunk.run({
+              id: `dictate:${entry.id}`,
+              source: "dictation",
+              sourceId: entry.id,
+              folder: null,
+              title: "语音记录",
+              heading: null,
+              content: entry.text.trim(),
+              createdAt: entry.createdAt,
+              model,
+              dim: vec.length,
+              vec: encodeVector(vec),
+            });
+            indexed++;
+          }
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      }
+      return { indexed };
+    },
+
+    /**
+     * 增量只读扫描授权文件夹中的 Markdown 笔记，同步到 memory.db。
+     * @param {readonly string[]} folders
+     */
+    async syncFolders(folders, { embedder, now = () => new Date() }) {
+      const wanted = new Set(folders);
+      // 清理已经被用户移除授权的文件夹索引
+      for (const { folder } of listAllFolders.all()) {
+        if (!wanted.has(folder)) {
+          deleteByFolder.run(folder);
+          deleteFilesByFolder.run(folder);
+        }
+      }
+
+      let scannedFiles = 0;
+      let updatedFiles = 0;
+      let indexedChunks = 0;
+
+      for (const folder of wanted) {
+        const files = scanMarkdownFolder(folder);
+        scannedFiles += files.length;
+        const existingMap = new Map(listFilesInFolder.all(folder).map((row) => [row.filePath, row]));
+        const seenPaths = new Set();
+
+        for (const file of files) {
+          seenPaths.add(file.filePath);
+          const prev = existingMap.get(file.filePath);
+          if (prev && prev.sha256 === file.sha256 && prev.size === file.size) continue;
+
+          const chunks = chunkMarkdown({ title: file.title, content: file.content });
+          deleteBySourceId.run("markdown", file.filePath);
+          if (chunks.length > 0) {
+            const embedded = await embedder.embedBatch(chunks.map((c) => `${file.title}\n${c.content}`));
+            db.exec("BEGIN");
+            try {
+              for (let idx = 0; idx < chunks.length; idx++) {
+                const chunk = chunks[idx];
+                const { model, vec } = embedded[idx];
+                upsertChunk.run({
+                  id: `md:${hashText(file.filePath)}:${idx}`,
+                  source: "markdown",
+                  sourceId: file.filePath,
+                  folder,
+                  title: file.relativePath,
+                  heading: chunk.heading,
+                  content: chunk.content,
+                  createdAt: new Date(file.mtimeMs).toISOString(),
+                  model,
+                  dim: vec.length,
+                  vec: encodeVector(vec),
+                });
+                indexedChunks++;
+              }
+              db.exec("COMMIT");
+            } catch (error) {
+              db.exec("ROLLBACK");
+              throw error;
+            }
+          }
+          upsertFile.run({
+            folder,
+            filePath: file.filePath,
+            mtimeMs: file.mtimeMs,
+            size: file.size,
+            sha256: file.sha256,
+            updatedAt: now().toISOString(),
+          });
+          updatedFiles++;
+        }
+
+        // 删除已从磁盘移除的文件索引
+        for (const oldPath of existingMap.keys()) {
+          if (!seenPaths.has(oldPath)) {
+            deleteBySourceId.run("markdown", oldPath);
+            deleteFileByPath.run(oldPath);
+          }
+        }
+      }
+
+      return { scannedFiles, updatedFiles, indexedChunks };
+    },
+
+    /**
+     * 用本次深度思考检索跨时间共振记忆。
+     */
+    async search({
+      text,
+      duration = 0,
+      excludeId = null,
+      minDuration = 20,
+      minChars = 60,
+      cooldownHours = 24,
+      limit = 3,
+      threshold = null,
+      embedder,
+      now = () => new Date(),
+    }) {
+      const cleaned = String(text ?? "").trim();
+      if (!cleaned) return [];
+      if (duration < minDuration && cleaned.length < minChars) return [];
+
+      const query = await embedder.embed(cleaned);
+      const currentHash = hashText(cleaned);
+      const dismissed = new Set(listDismissed.all(currentHash).map((row) => row.chunkId));
+      const cutoffMs = now().getTime() - cooldownHours * 3600 * 1000;
+
+      const minScore = threshold ?? (query.isLocal ? 0.26 : 0.78);
+      const candidates = selectCandidates.all(MAX_LOCAL_SCAN_CHUNKS);
+      const scored = [];
+
+      for (const row of candidates) {
+        if (dismissed.has(row.id)) continue;
+        if (excludeId && row.source === "dictation" && row.sourceId === excludeId) continue;
+        if (row.source === "dictation" && Date.parse(row.createdAt) > cutoffMs) continue;
+        if (row.dim !== query.vec.length) continue;
+        // 云端模型不同时跳过，避免跨向量空间直接做点积
+        if (!query.isLocal && row.model !== query.model) continue;
+        if (query.isLocal && row.model !== LOCAL_EMBED_MODEL) continue;
+
+        const docVec = decodeVector(row.vec);
+        const score = hybridScore(cleaned, query.vec, row.content, docVec, {
+          mode: query.isLocal ? "local" : "cloud",
+        });
+        if (score >= minScore) {
+          scored.push({
+            id: row.id,
+            source: row.source,
+            sourceId: row.sourceId,
+            folder: row.folder,
+            title: row.title,
+            heading: row.heading,
+            content: row.content,
+            createdAt: row.createdAt,
+            score: Number(score.toFixed(4)),
+          });
+        }
+      }
+
+      scored.sort((a, b) => b.score - a.score);
+      // 同一来源文档/同一条语音只留得分最高的一块
+      const deduped = [];
+      const seenSource = new Set();
+      for (const hit of scored) {
+        const key = `${hit.source}:${hit.sourceId}`;
+        if (seenSource.has(key)) continue;
+        seenSource.add(key);
+        deduped.push(hit);
+        if (deduped.length >= limit) break;
+      }
+      return deduped;
+    },
+
+    /** 记下用户主动标记为“不相关”的命中，避免后续再反复浮现 */
+    dismiss(currentText, chunkId, now = () => new Date()) {
+      insertDismissed.run(hashText(currentText), chunkId, now().toISOString());
+    },
+
+    /** 当前索引统计 */
+    stats() {
+      const counts = db
+        .prepare(
+          `SELECT
+             count(*) FILTER (WHERE source = 'dictation') AS dictations,
+             count(*) FILTER (WHERE source = 'markdown') AS noteChunks
+           FROM memory_chunks`,
+        )
+        .get();
+      const files = db.prepare("SELECT count(*) AS count FROM memory_files").get();
+      return {
+        dictations: counts.dictations ?? 0,
+        noteChunks: counts.noteChunks ?? 0,
+        noteFiles: files.count ?? 0,
+        dbFile,
+      };
+    },
+
+    /** 清空全部记忆索引（绝不影响用户自己的笔记文件） */
+    clear() {
+      db.exec("DELETE FROM memory_chunks; DELETE FROM memory_files; DELETE FROM memory_dismissed;");
+    },
+
+    close() {
+      db.close();
+    },
+  };
+}

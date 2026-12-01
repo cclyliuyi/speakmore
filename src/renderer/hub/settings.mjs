@@ -177,6 +177,51 @@ export function createSettings({ refresh }) {
     $("live-preview").checked = setup.livePreview;
     $("context-aware").checked = setup.contextAware !== false;
     $("auto-learn").checked = setup.autoLearn !== false;
+    $("memory-resurfacing").checked = setup.memoryResurfacing !== false;
+    renderMemory(setup.memory);
+  }
+
+  function renderMemory(memory) {
+    if (!memory) return;
+    $("memory-stats").textContent = t("preferences.memory.stats", {
+      dictations: memory.stats?.dictations ?? 0,
+      files: memory.stats?.noteFiles ?? 0,
+      chunks: memory.stats?.noteChunks ?? 0,
+    });
+    const list = $("memory-folders");
+    const folders = memory.folders ?? [];
+    if (folders.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "memory-folder-empty";
+      empty.textContent = t("preferences.memory.empty");
+      list.replaceChildren(empty);
+      return;
+    }
+    list.replaceChildren(
+      ...folders.map((folder) => {
+        const li = document.createElement("li");
+        li.className = "memory-folder-item";
+        const code = document.createElement("code");
+        code.className = "memory-folder-path";
+        code.textContent = folder;
+        code.title = folder;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "button small";
+        remove.textContent = t("preferences.memory.removeFolder");
+        remove.addEventListener("click", async () => {
+          showNote("memory-note", null);
+          try {
+            await window.speakmore.removeMemoryFolder(folder);
+            await refresh();
+          } catch (error) {
+            showNote("memory-note", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
+          }
+        });
+        li.append(code, remove);
+        return li;
+      }),
+    );
   }
 
   // ---------- 快捷键：每个动作的组合、悬浮条上的按键提示 ----------
@@ -301,6 +346,65 @@ export function createSettings({ refresh }) {
       showNote("general-problem", t("preferences.autoLearnFailed", { reason: describeError(error) }), "problem");
     }
     await refresh();
+  });
+
+  $("memory-resurfacing").addEventListener("change", async (event) => {
+    showNote("general-problem", null);
+    showNote("memory-resurfacing-note", null);
+    try {
+      const result = await window.speakmore.setMemoryResurfacing(event.target.checked);
+      showNote("memory-resurfacing-note", result.note ?? null);
+    } catch (error) {
+      showNote(
+        "general-problem",
+        t("preferences.memoryResurfacingFailed", { reason: describeError(error) }),
+        "problem",
+      );
+    }
+    await refresh();
+  });
+
+  $("memory-add-folder").addEventListener("click", async () => {
+    showNote("memory-note", t("preferences.memory.scanning"));
+    try {
+      const result = await window.speakmore.addMemoryFolder();
+      if (!result) {
+        showNote("memory-note", null);
+        return;
+      }
+      showNote(
+        "memory-note",
+        t("preferences.memory.scanned", { files: result.scannedFiles, updated: result.updatedFiles }),
+      );
+      await refresh();
+    } catch (error) {
+      showNote("memory-note", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
+    }
+  });
+
+  $("memory-rescan").addEventListener("click", async () => {
+    showNote("memory-note", t("preferences.memory.scanning"));
+    try {
+      const result = await window.speakmore.rescanMemory();
+      showNote(
+        "memory-note",
+        t("preferences.memory.scanned", { files: result.scannedFiles, updated: result.updatedFiles }),
+      );
+      await refresh();
+    } catch (error) {
+      showNote("memory-note", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
+    }
+  });
+
+  $("memory-clear").addEventListener("click", async () => {
+    showNote("memory-note", null);
+    try {
+      await window.speakmore.clearMemoryIndex();
+      showNote("memory-note", t("preferences.memory.cleared"));
+      await refresh();
+    } catch (error) {
+      showNote("memory-note", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
+    }
   });
 
   // 程序坞里显示不显示：主进程当场换

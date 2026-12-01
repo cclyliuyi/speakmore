@@ -385,6 +385,82 @@ body[data-view="done"] .tick path {
   animation: draw 380ms var(--ease-out) forwards;
 }
 
+/* ---------- 跨时间语义共振：原位细胶囊 ---------- */
+
+body[data-view="memory"] .top,
+body[data-view="memory"] .preview,
+body[data-view="memory"] .bar {
+  display: none;
+}
+
+.memory-capsule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 360px;
+  min-height: 36px;
+  padding: 5px 8px 5px 12px;
+  background: var(--bar-surface);
+  border-radius: 18px;
+  box-shadow:
+    0 0 0 1px var(--bar-edge),
+    var(--shadow-bar);
+  animation: appear var(--dur-base) var(--ease-out);
+}
+
+.memory-capsule[hidden] {
+  display: none;
+}
+
+.memory-mark {
+  flex: none;
+  color: var(--bar-go);
+  font-size: var(--text-micro);
+}
+
+.memory-text {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--bar-ink);
+  font-size: var(--text-micro);
+  line-height: 1.35;
+}
+
+.memory-action {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  background: var(--bar-ghost);
+  color: var(--bar-ink);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.memory-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--bar-muted);
+}
+
+.memory-close svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 @keyframes draw {
   to {
     stroke-dashoffset: 0;

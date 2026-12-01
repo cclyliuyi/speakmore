@@ -1,0 +1,330 @@
+// 语义向量与混合打分：默认纯本地零依赖轻量向量（512 维有符号特征哈希 + 概念重叠度），
+// 也支持可选接入 OpenAI 兼容 /embeddings 接口并在出错时自动回退到本地。
+
+export const LOCAL_EMBED_MODEL = "local-hash-v1";
+export const LOCAL_EMBED_DIM = 512;
+
+const EN_STOPWORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "that",
+  "this",
+  "with",
+  "from",
+  "are",
+  "was",
+  "were",
+  "have",
+  "has",
+  "had",
+  "will",
+  "would",
+  "could",
+  "should",
+  "can",
+  "not",
+  "but",
+  "you",
+  "your",
+  "our",
+  "they",
+  "their",
+  "into",
+  "about",
+  "just",
+  "then",
+  "than",
+  "when",
+  "what",
+  "which",
+  "who",
+  "how",
+  "why",
+  "all",
+  "any",
+  "some",
+  "more",
+  "also",
+  "very",
+  "only",
+]);
+
+const ZH_STOPWORDS = new Set([
+  "这个",
+  "那个",
+  "这些",
+  "那些",
+  "就是",
+  "然后",
+  "其实",
+  "因为",
+  "所以",
+  "但是",
+  "如果",
+  "的话",
+  "不是",
+  "没有",
+  "已经",
+  "还是",
+  "或者",
+  "而且",
+  "以及",
+  "觉得",
+  "应该",
+  "可以",
+  "需要",
+  "一下",
+  "时候",
+  "什么",
+  "怎么",
+  "为什么",
+  "我们",
+  "你们",
+  "他们",
+  "自己",
+  "东西",
+  "事情",
+  "地方",
+  "感觉",
+  "这样",
+  "那样",
+  "一个",
+  "一些",
+  "一种",
+  "出来",
+  "进去",
+  "起来",
+  "下去",
+  "现在",
+  "刚才",
+  "今天",
+  "明天",
+  "昨天",
+]);
+
+const ZH_SINGLE_STOP = new Set([
+  "的",
+  "了",
+  "和",
+  "是",
+  "在",
+  "我",
+  "你",
+  "他",
+  "她",
+  "它",
+  "们",
+  "就",
+  "也",
+  "都",
+  "要",
+  "会",
+  "有",
+  "没",
+  "不",
+  "把",
+  "被",
+  "对",
+  "为",
+  "与",
+  "及",
+  "或",
+  "啊",
+  "嗯",
+  "呃",
+  "呢",
+  "吧",
+  "吗",
+  "呀",
+  "哦",
+]);
+
+function fnv1a(text, seed = 2166136261) {
+  let hash = seed >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return hash;
+}
+
+/**
+ * 提取文本中的语义词元：英文/数字小写词 + 中文 2-gram / 3-gram（滤掉纯停用词与口头禅）。
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function extractTerms(text) {
+  if (typeof text !== "string" || text.trim() === "") return [];
+  const normalized = text.toLowerCase();
+  const terms = [];
+
+  for (const match of normalized.matchAll(/[a-z0-9][a-z0-9._-]{1,40}/g)) {
+    const token = match[0].replace(/^[._-]+|[._-]+$/g, "");
+    if (token.length >= 2 && !EN_STOPWORDS.has(token)) terms.push(token);
+  }
+
+  for (const match of normalized.matchAll(/[\u4e00-\u9fff]{2,}/g)) {
+    const seg = match[0];
+    for (let i = 0; i <= seg.length - 2; i++) {
+      const bi = seg.slice(i, i + 2);
+      if (!ZH_STOPWORDS.has(bi) && !ZH_SINGLE_STOP.has(bi[0]) && !ZH_SINGLE_STOP.has(bi[1])) {
+        terms.push(bi);
+      }
+    }
+  }
+  return terms;
+}
+
+/**
+ * 纯本地零依赖轻量语义向量（有符号特征哈希 + L2 归一化）。
+ * @param {string} text
+ * @param {number} [dim]
+ * @returns {Float32Array}
+ */
+export function localEmbed(text, dim = LOCAL_EMBED_DIM) {
+  const vec = new Float32Array(dim);
+  const terms = extractTerms(text);
+  if (terms.length === 0) return vec;
+
+  const counts = new Map();
+  for (const term of terms) counts.set(term, (counts.get(term) ?? 0) + 1);
+
+  for (const [term, count] of counts) {
+    const weight = (1 + Math.log(count)) * (/^[a-z0-9]/.test(term) ? 1.4 : 1);
+    const idx = fnv1a(term, 2166136261) % dim;
+    const sign = (fnv1a(term, 374761393) & 1) === 0 ? 1 : -1;
+    vec[idx] += sign * weight;
+  }
+
+  let normSq = 0;
+  for (let i = 0; i < dim; i++) normSq += vec[i] * vec[i];
+  if (normSq > 0) {
+    const inv = 1 / Math.sqrt(normSq);
+    for (let i = 0; i < dim; i++) vec[i] *= inv;
+  }
+  return vec;
+}
+
+/** @param {Float32Array} a @param {Float32Array} b */
+export function cosineSimilarity(a, b) {
+  if (!a || !b || a.length === 0 || a.length !== b.length) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    dot += x * y;
+    normA += x * x;
+    normB += y * y;
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+/** @param {Float32Array} vec */
+export function encodeVector(vec) {
+  return Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
+}
+
+/** @param {Uint8Array | Buffer} bytes */
+export function decodeVector(bytes) {
+  if (!bytes || bytes.byteLength === 0) return new Float32Array(0);
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return new Float32Array(copy.buffer);
+}
+
+/**
+ * 计算综合相似度：本地模型结合向量余弦与概念覆盖度，减少无关口头词造成的伪命中。
+ */
+export function hybridScore(queryText, queryVec, docText, docVec, { mode = "local" } = {}) {
+  const cos = cosineSimilarity(queryVec, docVec);
+  if (mode !== "local") return cos;
+
+  const qTerms = new Set(extractTerms(queryText));
+  const dTerms = new Set(extractTerms(docText));
+  if (qTerms.size === 0 || dTerms.size === 0) return 0;
+
+  let shared = 0;
+  for (const term of qTerms) {
+    if (dTerms.has(term)) shared++;
+  }
+  if (shared < 2) return cos * 0.35;
+
+  const overlap = shared / Math.min(qTerms.size, dTerms.size);
+  return 0.5 * Math.max(0, cos) + 0.5 * overlap;
+}
+
+/**
+ * 装出一个统一向量器：默认用本地零依赖向量；如果给了云端配置，优先调 /embeddings，失败自动回退到本地。
+ * @param {object} [options]
+ * @param {{ baseUrl: string, apiKey: string, model: string, fetch?: typeof fetch, timeoutMs?: number } | null} [options.cloud]
+ * @param {{ warn?: Function }} [options.log]
+ */
+export function createEmbedder({ cloud = null, log = null } = {}) {
+  const local = {
+    model: LOCAL_EMBED_MODEL,
+    isLocal: true,
+    async embed(text) {
+      return { model: LOCAL_EMBED_MODEL, vec: localEmbed(text), isLocal: true };
+    },
+    async embedBatch(texts) {
+      return texts.map((text) => ({ model: LOCAL_EMBED_MODEL, vec: localEmbed(text), isLocal: true }));
+    },
+  };
+
+  if (!cloud?.baseUrl || !cloud?.apiKey || !cloud?.model) return local;
+
+  const fetchImpl = cloud.fetch ?? globalThis.fetch;
+  const endpoint = `${cloud.baseUrl.replace(/\/+$/, "")}/embeddings`;
+  const timeoutMs = cloud.timeoutMs ?? 8000;
+
+  async function requestCloud(input, signal) {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const mergedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${cloud.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ model: cloud.model, input }),
+      signal: mergedSignal,
+    });
+    if (!response.ok) throw new Error(`embeddings HTTP ${response.status}`);
+    const payload = await response.json();
+    const list = payload?.data;
+    if (!Array.isArray(list) || list.length === 0) throw new Error("embeddings 响应缺少 data");
+    return list
+      .slice()
+      .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+      .map((entry) => new Float32Array(entry.embedding));
+  }
+
+  return {
+    model: cloud.model,
+    isLocal: false,
+    async embed(text, signal) {
+      try {
+        const [vec] = await requestCloud(text, signal);
+        return { model: cloud.model, vec, isLocal: false };
+      } catch (error) {
+        log?.warn?.("memory_cloud_embed_fallback", { error: String(error?.message ?? error) });
+        return { model: LOCAL_EMBED_MODEL, vec: localEmbed(text), isLocal: true };
+      }
+    },
+    async embedBatch(texts, signal) {
+      if (texts.length === 0) return [];
+      try {
+        const vecs = await requestCloud(texts, signal);
+        if (vecs.length !== texts.length) throw new Error("embeddings 数量不匹配");
+        return vecs.map((vec) => ({ model: cloud.model, vec, isLocal: false }));
+      } catch (error) {
+        log?.warn?.("memory_cloud_embed_batch_fallback", { error: String(error?.message ?? error) });
+        return texts.map((text) => ({ model: LOCAL_EMBED_MODEL, vec: localEmbed(text), isLocal: true }));
+      }
+    },
+  };
+}

@@ -29,8 +29,17 @@ const REDUCED_MOTION_MS = 200;
  */
 /** 鼠标离开语言胶囊（和它展开的选项）后过多久收起选单 */
 const CHIP_CLOSE_DELAY_MS = 300;
+/** 原位语义共振胶囊静默停留多久后自动淡出 */
+const MEMORY_LINGER_MS = 8500;
 
-export function createBarUi({ document, host, keys: initialKeys, t: initialT, onPick = () => {} }) {
+export function createBarUi({
+  document,
+  host,
+  keys: initialKeys,
+  t: initialT,
+  onPick = () => {},
+  onMemory = () => {},
+}) {
   /** 在设置里改了热键时跟着换 */
   let keys = initialKeys;
   /** 在设置里换了语言时跟着换 */
@@ -40,6 +49,9 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
   const chipHost = document.getElementById("chip");
   const previewText = document.getElementById("preview");
   const message = document.getElementById("message");
+  const memoryHost = document.getElementById("memory-capsule");
+  const memoryText = document.getElementById("memory-text");
+  const memoryOpen = document.getElementById("memory-open");
   const buttons = { cancel: document.getElementById("cancel"), confirm: document.getElementById("confirm") };
   const window = document.defaultView;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -78,6 +90,10 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
   let finishing = null;
   /** 录音时的暂定文字：服务端每隔几块来一条，整条取代上一条；null 是没有可画的 */
   let preview = null;
+  /** 正在展示或等待展示的跨时间记忆胶囊数据 */
+  let memoryCapsule = null;
+  let pendingMemory = null;
+  let memoryTimer = null;
 
   function drawWave(heights) {
     for (const [index, bar] of waveBars.entries()) bar.style.setProperty("--h", heights[index].toFixed(3));
@@ -191,8 +207,12 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
     chipCloseTimer = setTimeout(() => setChipOpen(false), CHIP_CLOSE_DELAY_MS);
   });
 
-  /** 要截点击的那一块：条上的两个按钮，或者胶囊和它的选项（data-region） */
-  const elementOf = (id) => buttons[id] ?? chipHost.querySelector(`[data-region="${CSS.escape(id)}"]`);
+  /** 要截点击的那一块：条上的两个按钮、功能胶囊，或者语义共振胶囊按钮 */
+  const elementOf = (id) =>
+    buttons[id] ??
+    chipHost.querySelector(`[data-region="${CSS.escape(id)}"]`) ??
+    memoryHost?.querySelector(`[data-region="${CSS.escape(id)}"]`) ??
+    null;
 
   /** 一个按钮在窗口里的位置。按排版算，不看正在进行的动画：条出现时是从下面浮上来的，量那一刻的位置会偏 */
   function regionOf(id) {
@@ -211,11 +231,49 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
     const ids = controls ? [...controlsIn(view)] : [];
     // 胶囊点一下也展开（悬停没转过来时还有这条路）；展开着时每个选项都截
     if (choosable()) ids.push("chip", ...(chipOpen ? chip.options.map(({ id }) => `chip:${id}`) : []));
+    if (controls && view === View.HIDDEN && memoryCapsule !== null && memoryHost && !memoryHost.hidden) {
+      ids.push("memory:open", "memory:close");
+    }
     const regions = ids.length > 0 ? ids.map(regionOf) : null;
     const next = regions && JSON.stringify(regions);
     if (next === captured) return;
     captured = next;
     host.capture(regions);
+  }
+
+  function renderMemoryCapsule(capsule) {
+    if (!memoryHost || !memoryText) return;
+    clearTimeout(memoryTimer);
+    memoryCapsule = capsule;
+    pendingMemory = null;
+    memoryText.textContent = capsule.summary;
+    if (memoryOpen) memoryOpen.textContent = t("memory.capsule.open");
+    memoryHost.hidden = false;
+    body.dataset.view = "memory";
+    if (body.dataset.shown !== "true") {
+      host.setVisible(true);
+      body.dataset.shown = "true";
+    }
+    syncCapture();
+    memoryTimer = setTimeout(hideMemory, MEMORY_LINGER_MS);
+  }
+
+  function hideMemory() {
+    clearTimeout(memoryTimer);
+    memoryTimer = null;
+    pendingMemory = null;
+    if (memoryCapsule === null) return;
+    memoryCapsule = null;
+    if (memoryHost) memoryHost.hidden = true;
+    if (view !== View.HIDDEN) return;
+    syncCapture();
+    body.dataset.shown = "false";
+    hideTimer = setTimeout(() => {
+      if (view === View.HIDDEN && memoryCapsule === null) {
+        host.setVisible(false);
+        body.dataset.view = View.HIDDEN;
+      }
+    }, FADE_OUT_MS);
   }
 
   function hide() {
@@ -226,11 +284,19 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
     drawPreview();
     syncCapture();
     syncWave();
+    if (pendingMemory !== null) {
+      const next = pendingMemory;
+      pendingMemory = null;
+      renderMemoryCapsule(next);
+      return;
+    }
     // 样子先不换：照着现在的样子淡出去，淡完再把窗口收起来
     body.dataset.shown = "false";
     hideTimer = setTimeout(() => {
-      host.setVisible(false);
-      body.dataset.view = View.HIDDEN;
+      if (view === View.HIDDEN && memoryCapsule === null) {
+        host.setVisible(false);
+        body.dataset.view = View.HIDDEN;
+      }
     }, FADE_OUT_MS);
   }
 
@@ -248,6 +314,12 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
         hide();
         return;
       }
+      // 一旦进入新的录音或提示态，立刻让位，清理记忆胶囊
+      clearTimeout(memoryTimer);
+      memoryTimer = null;
+      memoryCapsule = null;
+      pendingMemory = null;
+      if (memoryHost) memoryHost.hidden = true;
       view = next;
       body.dataset.view = next;
       message.textContent = text ?? "";
@@ -262,6 +334,22 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
       // 排版定了才量得出按钮在哪
       syncCapture();
       if (LINGER_MS[next] !== undefined) hideTimer = setTimeout(hide, LINGER_MS[next]);
+    },
+
+    /** 展示或排队展示跨时间语义共振胶囊 */
+    showMemory(capsule) {
+      if (!capsule) return;
+      clearTimeout(hideTimer);
+      if (view === View.HIDDEN) {
+        renderMemoryCapsule(capsule);
+      } else if (view === View.DONE || view === View.NOTICE) {
+        pendingMemory = capsule;
+      }
+    },
+
+    /** 立即收起跨时间语义共振胶囊 */
+    clearMemory() {
+      hideMemory();
     },
 
     /**
@@ -283,6 +371,12 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
      * @returns {boolean} 处理了是 true；条上两个按钮的点击不归这里，是 false
      */
     click(id) {
+      if (id === "memory:open" || id === "memory:close") {
+        const current = memoryCapsule;
+        hideMemory();
+        if (current) onMemory(id === "memory:open" ? "open" : "close", current);
+        return true;
+      }
       if (id === "chip") {
         setChipOpen(!chipOpen);
         return true;
@@ -340,6 +434,7 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
      */
     setTranslator(next, text = null) {
       t = next;
+      if (memoryOpen) memoryOpen.textContent = t("memory.capsule.open");
       if (view === View.HIDDEN) return;
       message.textContent = text ?? "";
       drawHint();
