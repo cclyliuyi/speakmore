@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { helperPaths } from "../app/helper.mjs";
 import { LocalizedError, msg } from "../i18n/index.mjs";
@@ -88,11 +88,14 @@ const SWIFT = { missing: "cli.daemon.needXcode", failed: "cli.daemon.buildFailed
 const GO = { missing: "cli.daemon.needGo", failed: "cli.daemon.buildFailedGo" };
 
 /**
- * Go 在哪：在 Windows 上就用装着的 go；在别的系统上（发布、交叉编译）用项目自带的那份（scripts/build/go.sh，
- * 第一次用时下载进 .tools/）
+ * Go 在哪：在 Windows 上优先用仓库局部 .tools/go/bin/go.exe，没有再退回 PATH 里的 go；
+ * 在别的系统上（发布、交叉编译）用项目自带的那份（scripts/build/go.sh，第一次用时下载进 .tools/）
  */
-export const goCommand = (packageDir, host) =>
-  host === "win32" ? "go" : join(packageDir, "scripts", "build", "go.sh");
+export function goCommand(packageDir, host) {
+  if (host !== "win32") return join(packageDir, "scripts", "build", "go.sh");
+  const bundled = join(packageDir, ".tools", "go", "bin", "go.exe");
+  return existsSync(bundled) ? bundled : "go";
+}
 
 /**
  * 编译小帮手，并记下它是从哪份源码来的。

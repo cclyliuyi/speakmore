@@ -47,7 +47,7 @@ All three start from Right ⌥ (Right Alt on Windows): on its own for voice inpu
 
 - Press the hotkey to start dictating; press it again to insert the text at the cursor.
 - Filler words, repetitions and self-corrections are removed (Direct and Hybrid modes).
-- Punctuation is added; longer passages are split into paragraphs and lists.
+- Punctuation is added; longer passages are split into paragraphs and lists, and rambling or revised speech is organized into clear bulleted points while preserving the original meaning.
 - Names, products and terms in the dictionary are spelled as written there.
 - Reads text around the cursor and the active window title for context, disambiguating homophones, names and technical terms.
 - Three recognition modes of equal standing; Offline mode runs entirely on device and uploads nothing.
@@ -99,9 +99,9 @@ All three start from Right ⌥ (Right Alt on Windows): on its own for voice inpu
 ## 🚀 Installation
 
 <p align="center">
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.23.2/SpeakMore-arm64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Apple%20silicon-111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac with Apple silicon" /></a>
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.23.2/SpeakMore-x64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Intel Mac" /></a>
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.23.2/SpeakMore-Setup-x64.exe"><img src="https://img.shields.io/badge/Download-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.24.0/SpeakMore-arm64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Apple%20silicon-111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac with Apple silicon" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.24.0/SpeakMore-x64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Intel Mac" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.24.0/SpeakMore-Setup-x64.exe"><img src="https://img.shields.io/badge/Download-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
 </p>
 
 **macOS**
@@ -113,6 +113,7 @@ All three start from Right ⌥ (Right Alt on Windows): on its own for voice inpu
 **Windows**
 
 - Requires Windows 10 (1809 or later) or Windows 11, 64-bit.
+- Download `SpeakMore-Setup-x64.exe` directly from [GitHub Releases](https://github.com/cclyliuyi/speakmore/releases/latest).
 - Run the installer; if "Windows protected your PC" appears, select **More info**, then **Run anyway**.
 - Installs per user, without administrator rights.
 - No network connection is needed during installation.

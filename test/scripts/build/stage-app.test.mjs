@@ -7,6 +7,7 @@ import {
   APP_ENTRIES,
   findCopyleft,
   MAC_APP_IGNORE,
+  pruneEmptyDirs,
   pruneUnused,
   UNUSED_PACKAGES,
 } from "../../../scripts/build/stage-app.mjs";
@@ -40,6 +41,19 @@ test("用不到的解码器从发布包里删掉，只留 WebM 那一个；拆 O
     assert.ok(!existsSync(join(dir, "node_modules", name)), name);
   }
   assert.ok(!UNUSED_PACKAGES.includes("@audio/decode-webm"));
+});
+
+test("pruneEmptyDirs：自底向上删除嵌套空目录并保留非空目录", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "sm-empty-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "empty", "nested", "deep"), { recursive: true });
+  mkdirSync(join(dir, "keep", "empty-child"), { recursive: true });
+  writeFileSync(join(dir, "keep", "file.txt"), "ok");
+
+  pruneEmptyDirs(dir);
+  assert.equal(existsSync(join(dir, "empty")), false);
+  assert.equal(existsSync(join(dir, "keep", "empty-child")), false);
+  assert.equal(existsSync(join(dir, "keep", "file.txt")), true);
 });
 
 test("发布包里有 GPL 一类许可证的包时指出来；MIT、Apache、ISC、BSD 不算", (t) => {

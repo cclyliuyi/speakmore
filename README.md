@@ -47,7 +47,7 @@
 
 - 按下快捷键开始口述，再次按下结束，文字写入当前光标位置。
 - 自动去除语气词、重复与改口内容（直出、混合方式）。
-- 自动补全标点，较长内容分段、分条。
+- 自动补全标点，较长内容分段、分条；支持将凌乱、颠来倒去及中途改口的口述按原意梳理为条理清晰的要点。
 - 词典中的专有名词、产品名与术语按词典的写法输出。
 - 开口时自动读取光标周围文字与当前窗口标题以理解语境，准确分辨同音词、人名与专业术语。
 - 三种识别方式并列可选，离线方式完全在本机运行，不上传任何数据。
@@ -99,9 +99,9 @@
 ## 🚀 安装
 
 <p align="center">
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.23.2/SpeakMore-arm64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Apple%20芯片-111?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Apple 芯片）" /></a>
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.23.2/SpeakMore-x64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Intel）" /></a>
-  <a href="https://dl.zephyrxiang.com/speakmore/v0.23.2/SpeakMore-Setup-x64.exe"><img src="https://img.shields.io/badge/下载-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 版" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.24.0/SpeakMore-arm64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Apple%20芯片-111?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Apple 芯片）" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.24.0/SpeakMore-x64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Intel）" /></a>
+  <a href="https://dl.zephyrxiang.com/speakmore/v0.24.0/SpeakMore-Setup-x64.exe"><img src="https://img.shields.io/badge/下载-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 版" /></a>
 </p>
 
 **macOS**
@@ -113,6 +113,7 @@
 **Windows**
 
 - 系统要求：Windows 10（1809 及以上）或 Windows 11，64 位。
+- 可直接从本仓库 [GitHub Releases](https://github.com/cclyliuyi/speakmore/releases/latest) 下载 `SpeakMore-Setup-x64.exe`。
 - 运行安装程序；如出现"Windows 已保护你的电脑"，依次点击"更多信息""仍要运行"。
 - 仅为当前账户安装，无需管理员权限。
 - 安装过程无需联网。

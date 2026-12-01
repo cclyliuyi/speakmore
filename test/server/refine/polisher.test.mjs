@@ -50,6 +50,14 @@ test("提示词里写的无人声标记，和收尾判断的是同一个；原�
   assert.ok(polishInput("原文").includes("<原文>\n原文\n</原文>"));
 });
 
+test("提示词包含跨句改口覆盖与凌乱口述同类归并规则，且短句仍保持单行不强行分点", () => {
+  assert.match(POLISH_PROMPT, /把分散在各处的同类信息归并到同一条/);
+  assert.match(POLISH_PROMPT, /以最终意图为准/);
+  assert.match(POLISH_PROMPT, /一两句话的短内容写成一行，不换行、不强行分点/);
+  assert.match(POLISH_PROMPT, /例九/);
+  assert.match(POLISH_PROMPT, /例十/);
+});
+
 test("原文交给模型，成品照样经过收尾（繁转简、去句末句号）", async () => {
   const { client, requests } = fakeClient({ text: "這個 bug 我看了一下。", problem: null, usage: USAGE });
   const polisher = polisherWith(client);

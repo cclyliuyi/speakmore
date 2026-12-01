@@ -90,8 +90,12 @@ async function addRuntime(platform, arch, dest) {
     throw new Error(`${name} 的校验值对不上：应该是 ${expected ?? "（表里没有）"}，下到的是 ${actual}`);
   }
   mkdirSync(dest, { recursive: true });
-  // ditto 解出来的应用包保留着符号链接和签名；unzip 对其中的符号链接处理得不可靠
-  execFileSync("ditto", ["-x", "-k", zip, dest]);
+  // macOS 用 ditto 保留符号链接和签名；Windows 上用内置 bsdtar 解包
+  if (process.platform === "darwin") {
+    execFileSync("ditto", ["-x", "-k", zip, dest]);
+  } else {
+    execFileSync("tar", ["-xf", zip, "-C", dest]);
+  }
 }
 
 /** 摆一份家目录里的程序（app/）：命令行入口、许可证，和让更新换上它的那个安装脚本 */
@@ -201,12 +205,12 @@ try {
     await publishTree(tree, homeTarget("win32", "x64"), { links: false });
 
     const archive = join(outDir, versionDir(version), WINDOWS_ARCHIVE);
-    // zip：Windows 10 自带的 tar 不一定解得开 xz，PowerShell 5.1 用 .NET 解 zip 总行。-X 不存 Unix 的属主这些
-    inBackground(
-      runInBackground("zip", ["-q", "-9", "-r", "-X", archive, "app", "runtime"], { cwd: tree }).then(() =>
-        writeChecksum(archive),
-      ),
-    );
+    // zip：Windows 10 自带的 tar 不一定解得开 xz，PowerShell 5.1 用 .NET 解 zip 总行。-X 不存 Unix 的属主这些；Windows 下用 bsdtar -a
+    const zipJob =
+      process.platform === "win32"
+        ? runInBackground("tar", ["-a", "-cf", archive, ...TAR_ANONYMOUS, "app", "runtime"], { cwd: tree })
+        : runInBackground("zip", ["-q", "-9", "-r", "-X", archive, "app", "runtime"], { cwd: tree });
+    inBackground(zipJob.then(() => writeChecksum(archive)));
     // 直接下载的安装程序：身上带着同一棵树（zstd 压的），双击就装、装完打开 App
     const setup = join(outDir, versionDir(version), WINDOWS_SETUP);
     inBackground(buildWindowsSetup({ packageDir, version, tree, out: setup }).then(() => writeChecksum(setup)));
