@@ -1367,6 +1367,13 @@ async function main() {
     }
   });
   handle("dictation:deliver", async (_event, payload) => {
+    if (payload.kind === "dictate" && !e2e && currentMemoryResurfacingSetting()) {
+      const cmd = await memory.onVoiceCommand({ audioId: payload.audioId, text: payload.text });
+      if (cmd.handled) {
+        log.info("voice_search_command", { audio_id: payload.audioId, hits: cmd.hits });
+        return { notice: cmd.notice ?? null };
+      }
+    }
     const result = await delivery.completed(payload);
     // 只记长度：成品是用户说的话，不进日志
     log.info("delivered", { audio_id: payload.audioId, text_length: payload.text.length, notice: result.notice });
@@ -1621,6 +1628,7 @@ async function main() {
         privateTranscriber: settings.privateTranscriber.value,
         polish: settings.polish.value,
         customUrl: settings.customUrl.value,
+        customModel: settings.customModel.value,
         customParams: settings.customParams.value,
       },
       keys: service ? keys.sources() : {},
@@ -1705,6 +1713,7 @@ async function main() {
         memory: { value: localModelMemory, choices: LOCAL_MODEL_MEMORY },
         polish: settings.polish.value,
         customUrl: settings.customUrl.value,
+        customModel: settings.customModel.value,
         customParams: settings.customParams.value,
         vendors: CHAT_VENDORS.map(describeVendor),
       },
@@ -1716,12 +1725,24 @@ async function main() {
 
   // 设置里和 speakmore key 存 key、删 key，走的是同一处。
   // 给别家存 key 时可以带上要一起换成的设置（changes），拿它们验证：自定义服务没有默认模型，要连模型名一起给
-  handle("setup:save-key", (_event, value, id, changes) =>
-    keys.save(value, {
+  handle("setup:save-key", async (_event, value, id, changes) => {
+    const result = await keys.save(value, {
       provider: id ?? keys.provider?.id,
       ...(id && changes && modes ? { route: modes.routeForVendor(id, changes) } : {}),
-    }),
-  );
+    });
+    // 验通自定义服务的密钥时顺便记住它的模型名、地址、参数，避免之后切走再切回来还要重填
+    if (result?.ok && id === "custom" && changes) {
+      const model =
+        typeof changes.polish === "string" && changes.polish.startsWith("custom/")
+          ? changes.polish.slice("custom/".length).trim()
+          : "";
+      if (model) saveSetting(PATHS.settingsFile, "customModel", model);
+      if (changes.customUrl !== undefined) saveSetting(PATHS.settingsFile, "customUrl", changes.customUrl);
+      if (changes.customParams !== undefined) saveSetting(PATHS.settingsFile, "customParams", changes.customParams);
+      setupChanged();
+    }
+    return result;
+  });
   handle("setup:forget-key", (_event, id) => keys.forget({ provider: id ?? keys.provider?.id }));
   // 设置里的"检查"：哪种模式里都能查，按页面上选的（还没换过去的）设置查
   handle("setup:check-model", (_event, mode, changes) => viaModes((m) => m.check(mode, changes ?? {})));

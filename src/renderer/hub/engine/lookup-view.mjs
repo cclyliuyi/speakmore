@@ -30,9 +30,9 @@ export function lookupView({ plaza, lookup }, { via = {} } = {}) {
   /** 这一项在看的渠道上的那一份（{ choice, price, unverified }）；这个渠道不卖它时是 null */
   const offerOf = (group, item) => (group.kind === "cloud" ? (item.offers[viaOf(group)] ?? null) : null);
 
-  /** 自定义服务现在的样子：模型名（在用时才有）、地址、参数 */
+  /** 自定义服务现在的样子：模型名（切走后读独立保存的 customModel）、地址、参数 */
   const customNow = () => ({
-    model: customInUse ? chosen.slice("custom/".length) : "",
+    model: customInUse ? chosen.slice("custom/".length) : (lookup.customModel ?? ""),
     url: lookup.customUrl,
     params: lookup.customParams,
   });

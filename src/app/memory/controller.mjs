@@ -1,5 +1,6 @@
 import { watch } from "node:fs";
 import { extname } from "node:path";
+import { msg } from "../../i18n/index.mjs";
 import {
   compareResonance,
   createEmbedder,
@@ -7,6 +8,7 @@ import {
   formatRelativeAge,
   IGNORED_DIRS,
   openMemoryStore,
+  parseVoiceSearchCommand,
   summarizeCapsule,
 } from "../../memory/index.mjs";
 
@@ -313,6 +315,54 @@ export function createMemoryController({
         log.info?.("memory_resonance_hit", { audio_id: audioId, hits: hits.length, top_score: hits[0].score });
       } catch (error) {
         log.warn?.("memory_resonance_failed", { error: String(error?.message ?? error) });
+      }
+    },
+
+    /**
+     * 方案 A：识别到“去笔记里找”口令后直接按语义查 Top 5 笔记并弹出卡片，不贴文字到当前输入框。
+     */
+    async onVoiceCommand({ audioId, text }) {
+      if (closed || !isEnabled()) return { handled: false };
+      const intent = parseVoiceSearchCommand(text);
+      if (!intent) return { handled: false };
+
+      try {
+        const res = await store.testSearch({
+          text: intent.query,
+          embedder: currentEmbedder(),
+          limit: 5,
+          thresholdLevel: getThresholdLevel(),
+        });
+        if (!res.ok) {
+          return { handled: true, hits: 0, notice: msg("memory.voiceSearch.failed", { reason: res.error }) };
+        }
+        if (res.scanned === 0 || res.hits.length === 0) {
+          return { handled: true, hits: 0, notice: msg("memory.voiceSearch.empty") };
+        }
+        close("voice_search");
+        active = {
+          id: audioId ?? `voice-${Date.now()}`,
+          currentText: intent.query,
+          hits: res.hits,
+          index: 0,
+          comparisons: new Map(),
+        };
+        pushCapsule(null);
+        card.show(viewOf(active));
+        log.info?.("memory_voice_search_hit", {
+          audio_id: active.id,
+          hits: res.hits.length,
+          top_score: res.hits[0].score,
+        });
+        return {
+          handled: true,
+          hits: res.hits.length,
+          notice: msg("memory.voiceSearch.found", { count: res.hits.length }),
+        };
+      } catch (error) {
+        const reason = String(error?.message ?? error);
+        log.warn?.("memory_voice_search_failed", { error: reason });
+        return { handled: true, hits: 0, notice: msg("memory.voiceSearch.failed", { reason }) };
       }
     },
 

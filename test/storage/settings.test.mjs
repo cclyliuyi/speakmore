@@ -49,6 +49,7 @@ test("没有文件也没有环境变量时全用默认值", () => {
     privateTranscriber: { value: "qwen3-asr-0.6b-q8", source: "default" },
     polish: { value: "deepseek/deepseek-flash", source: "default" },
     customUrl: { value: "", source: "default" },
+    customModel: { value: "", source: "default" },
     customParams: { value: "", source: "default" },
     modelSource: { value: "cn", source: "default" },
     acceleration: { value: "auto", source: "default" },
@@ -57,6 +58,7 @@ test("没有文件也没有环境变量时全用默认值", () => {
     "lookup.to": { value: "zh-CN", source: "default" },
     "lookup.model": { value: "deepseek/deepseek-flash", source: "default" },
     "lookup.customUrl": { value: "", source: "default" },
+    "lookup.customModel": { value: "", source: "default" },
     "lookup.customParams": { value: "", source: "default" },
     barHint: { value: "on", source: "default" },
     outputScript: { value: "simplified", source: "default" },
@@ -475,7 +477,7 @@ test("每种模式的路线只看它自己那几项：可以拼出不是正在�
 test("每种模式自己的那几项：native 是模型和思考档位，local 是两跳的，private 是它自己的本机模型", () => {
   assert.deepEqual(MODE_SETTINGS, {
     native: ["model", "thinking"],
-    local: ["transcriber", "polish", "customUrl", "customParams"],
+    local: ["transcriber", "polish", "customUrl", "customModel", "customParams"],
     private: ["privateTranscriber"],
   });
 });

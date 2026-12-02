@@ -307,3 +307,62 @@ test("onCardAction('openNote') 仅对本地笔记调用 openFile 并关闭记忆
   assert.deepEqual(opened, [noteFile]);
   assert.equal(controller.open, false);
 });
+
+test("onVoiceCommand 识别口令后按方案 A 仅弹出排序后的 Top5 记忆卡片，普通句子返回 handled=false", async () => {
+  const vault = join(dir, "vault-voice-cmd");
+  mkdirSync(vault, { recursive: true });
+  writeFileSync(
+    join(vault, "em-antenna.md"),
+    "# 电磁空间与天线调研\n\n之前在电磁空间与具身智能方向讨论过超表面天线与波束成形结构。",
+  );
+  writeFileSync(join(vault, "cooking.md"), "# 烘焙笔记\n\n全麦面包发酵温度控制在二十八度左右。");
+
+  const capsules = [];
+  const cardViews = [];
+  let cardOpen = false;
+
+  controller = createMemoryController({
+    dbFile: join(dir, "data", "memory.db"),
+    isEnabled: () => true,
+    folders: () => [vault],
+    readHistory: () => [],
+    pushCapsule: (p) => capsules.push(p),
+    card: {
+      get isOpen() {
+        return cardOpen;
+      },
+      show(v) {
+        cardOpen = true;
+        cardViews.push(v);
+      },
+      update(v) {
+        cardViews.push(v);
+      },
+      hide() {
+        cardOpen = false;
+      },
+    },
+    paste: async () => ({ ok: true }),
+    copy: () => {},
+  });
+
+  await controller.syncAll();
+
+  const normal = await controller.onVoiceCommand({
+    audioId: "norm-1",
+    text: "我今天把电磁空间与天线笔记重新归档了",
+  });
+  assert.equal(normal.handled, false);
+  assert.equal(controller.open, false);
+
+  const cmd = await controller.onVoiceCommand({
+    audioId: "cmd-1",
+    text: "去我的笔记里找一下有没有电磁空间、具身智能相关的，当时说过一些天线方面东西的",
+  });
+  assert.equal(cmd.handled, true);
+  assert.ok(cmd.hits >= 1);
+  assert.equal(controller.open, true);
+  assert.equal(cardViews.at(-1).hits[0].title, "em-antenna.md");
+  // 直接弹出记忆卡片并清空胶囊，不贴文字
+  assert.equal(capsules.at(-1), null);
+});

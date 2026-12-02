@@ -48,6 +48,7 @@ export function createLookupSetup({ engine, readSettings, save, customKeys, cust
         to: settings["lookup.to"].value,
         model: settings["lookup.model"].value,
         customUrl: settings["lookup.customUrl"].value,
+        customModel: settings["lookup.customModel"].value,
         customParams: settings["lookup.customParams"].value,
         customKey: customKeySource(),
       };
@@ -77,6 +78,7 @@ export function createLookupSetup({ engine, readSettings, save, customKeys, cust
       const changes = {
         "lookup.model": `custom/${name}`,
         "lookup.customUrl": String(url).trim(),
+        "lookup.customModel": name,
         "lookup.customParams": String(params).trim(),
       };
       const checked = await engine.check(changes, typed ? { apiKey: typed } : {});

@@ -169,6 +169,14 @@ export const SETTINGS = {
     choices: null,
     parse: (value) => (value.trim() === "" ? "" : normalizeBaseUrl(value)),
   },
+  customModel: {
+    ofMode: "local",
+    env: "SPEAKMORE_CUSTOM_MODEL",
+    // 独立记住自定义服务的模型名：切到别家后再切回来，不用重填
+    default: "",
+    choices: null,
+    parse: (value) => value.trim(),
+  },
   customParams: {
     ofMode: "local",
     env: "SPEAKMORE_CUSTOM_PARAMS",
@@ -248,6 +256,13 @@ export const SETTINGS = {
     default: "",
     choices: null,
     parse: (value) => (value.trim() === "" ? "" : normalizeBaseUrl(value)),
+  },
+  "lookup.customModel": {
+    env: "SPEAKMORE_LOOKUP_CUSTOM_MODEL",
+    // 独立记住划词自定义服务的模型名：切到别家后再切回来，不用重填
+    default: "",
+    choices: null,
+    parse: (value) => value.trim(),
   },
   "lookup.customParams": {
     env: "SPEAKMORE_LOOKUP_CUSTOM_PARAMS",

@@ -54,6 +54,7 @@ test("说给引擎页的：译成哪种、交给谁、自定义服务的地址�
     to: "zh-CN",
     model: "deepseek/deepseek-flash",
     customUrl: "",
+    customModel: "",
     customParams: "",
     customKey: null,
   });
@@ -93,6 +94,7 @@ test("自定义服务：拿填的 key 先验，通过了再存 key、地址、�
       changes: {
         "lookup.model": "custom/qwen3:8b",
         "lookup.customUrl": CUSTOM.url,
+        "lookup.customModel": "qwen3:8b",
         "lookup.customParams": CUSTOM.params,
       },
       apiKey: "sk-local",
@@ -102,6 +104,11 @@ test("自定义服务：拿填的 key 先验，通过了再存 key、地址、�
   assert.equal(settings()["lookup.model"].value, "custom/qwen3:8b");
   assert.equal(settings()["lookup.customUrl"].value, CUSTOM.url);
   assert.equal(lookupSetup.describe().customKey, "stored");
+
+  // 切到别家再查，已配好的自定义模型名与地址仍然保留
+  assert.deepEqual(lookupSetup.use("deepseek/deepseek-flash"), { ok: true });
+  assert.equal(lookupSetup.describe().customModel, "qwen3:8b");
+  assert.equal(lookupSetup.describe().customUrl, CUSTOM.url);
 });
 
 test("自定义服务已经存过 key：这次不填 key 就用存着的验，key 不动", async () => {

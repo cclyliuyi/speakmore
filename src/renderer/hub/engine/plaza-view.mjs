@@ -101,10 +101,11 @@ export function plazaView(plaza, { via = {}, custom = { form: null, draft: null 
 
   // ---------- 自定义服务 ----------
 
-  /** 设置里存的自定义服务：模型名（润色没选它时是空的）、地址、额外参数 */
+  /** 设置里存的自定义服务：模型名（优先用当前选中的，切走后读独立保存的 customModel）、地址、额外参数 */
   function storedCustom() {
-    const { polish, customUrl: url, customParams: params } = plaza.chosen;
-    return { model: polish.startsWith("custom/") ? polish.slice("custom/".length) : "", url, params };
+    const { polish, customUrl: url, customModel, customParams: params } = plaza.chosen;
+    const model = polish.startsWith("custom/") ? polish.slice("custom/".length) : (customModel ?? "");
+    return { model, url, params };
   }
   /** 启用、检测时交的：验证过还没换上的草稿，没有就是设置里存的 */
   const customNow = () => custom.draft ?? storedCustom();

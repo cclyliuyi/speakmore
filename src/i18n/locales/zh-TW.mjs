@@ -373,6 +373,7 @@ export default {
       "privateTranscriber": "private（離線）方式用哪個本機模型轉文字，只能是本機模型，要先下載好",
       "polish": "local（混合）方式把文字交給哪一家的哪個模型整理，寫成 廠商/模型；自定義服務寫 custom/模型名",
       "customUrl": "自定義服務的地址（相容 OpenAI 介面的那種），比如 https://api.example.com/v1",
+      "customModel": "自定義服務的最近一次模型名（單獨記住，切換至別家模型後再切回來不用重填）",
       "customParams": "發給自定義服務的額外請求引數，一段 JSON 物件，比如 {\"reasoning_effort\": \"minimal\"}；驗證和整理都帶上，不能寫 model、messages、stream",
       "modelSource": "本機模型從哪下載：cn 是國內源（魔搭 ModelScope），original 是 Hugging Face 原始地址。選的那個下不動會自動換另一個，下了一截的接著下",
       "acceleration": "本機模型用不用顯示卡：auto 有顯示卡就用，出問題自動退回 CPU；cpu 只用 CPU（顯示卡驅動有問題、或者想把顯示卡讓給別的程式時）",
@@ -396,6 +397,7 @@ export default {
         "to": "劃詞翻譯譯成什麼：一種語言，卡片上能臨時換成別的",
         "model": "劃詞翻譯交給哪一家的哪個模型，寫成 廠商/模型，和語音那邊的模型無關；自定義服務寫 custom/模型名",
         "customUrl": "劃詞翻譯用的自定義服務的地址（相容 OpenAI 介面的那種），和語音那邊的分開",
+        "customModel": "劃詞翻譯自定義服務的最近一次模型名（單獨記住，切換至別家模型後再切回來不用重填）",
         "customParams": "發給劃詞翻譯的自定義服務的額外請求引數，一段 JSON 物件；不能寫 model、messages、stream"
       },
       "theme": "介面用哪套主題",
@@ -638,6 +640,11 @@ export default {
       "copied": "已複製",
       "dismiss": "不相關",
       "close": "關閉"
+    },
+    "voiceSearch": {
+      "found": "已為你找到 {count} 條相關筆記",
+      "empty": "未在筆記中找到相關內容",
+      "failed": "筆記檢索失敗：{reason}"
     }
   },
   "delivery": {

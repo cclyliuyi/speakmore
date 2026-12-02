@@ -380,3 +380,17 @@ test("检查本机模型：念不出来、转写出错、一个字都没转出�
   const empty = await silent.modes.checkTranscriber("qwen3-asr-0.6b-q8", { locale: "zh-CN" });
   assert.match(zh.text(empty.problem), /一个字都没转出来/);
 });
+
+test("自定义服务切到别的厂商再切回来，独立保存的 customModel 与 customUrl 不丢失", async () => {
+  saveSetting(file, "mode", "local");
+  const { modes } = setup();
+  assert.deepEqual(await modes.setPolish("custom/Qwen/Qwen3-235B", { customUrl: "https://api.siliconflow.cn/v1" }), {
+    ok: true,
+  });
+  assert.equal(saved("customModel"), "Qwen/Qwen3-235B");
+
+  assert.deepEqual(await modes.setPolish("deepseek/deepseek-chat"), { ok: true });
+  assert.equal(saved("polish"), "deepseek/deepseek-chat");
+  assert.equal(saved("customModel"), "Qwen/Qwen3-235B");
+  assert.equal(saved("customUrl"), "https://api.siliconflow.cn/v1");
+});

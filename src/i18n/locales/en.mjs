@@ -250,6 +250,7 @@ export default {
       polish:
         "In local (Hybrid) mode, which provider and model refines the text, as provider/model; for a custom service write custom/<model>",
       customUrl: "Address of your custom service (OpenAI-compatible), e.g. https://api.example.com/v1",
+      customModel: "Last saved model name for your custom service (preserved when switching to another provider)",
       customParams:
         'Extra request parameters for the custom service, as one JSON object, e.g. {"reasoning_effort": "minimal"}; sent with checks and refining alike. model, messages, and stream can\'t be set',
       modelSource:
@@ -285,6 +286,8 @@ export default {
           "Which provider and model selection translation uses, as provider/model, separate from the voice models; for a custom service write custom/<model>",
         customUrl:
           "Address of the custom service for selection translation (OpenAI-compatible), separate from the voice one",
+        customModel:
+          "Last saved custom model name for selection translation (preserved when switching to another provider)",
         customParams:
           "Extra request parameters for selection translation's custom service, as one JSON object; model, messages, and stream can't be set",
       },
@@ -539,6 +542,11 @@ export default {
       copied: "Copied",
       dismiss: "Not related",
       close: "Close",
+    },
+    voiceSearch: {
+      found: "Found {count} matching notes",
+      empty: "No matching notes found",
+      failed: "Note search failed: {reason}",
     },
   },
 

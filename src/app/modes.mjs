@@ -35,9 +35,12 @@ import {
 // 下好了服务自己装上）。以前要先验过、先下好才让换：刚装好时哪种都不齐，人就困在默认的那一种里出不来。
 // 拦下的只有写错的（不认识的模式、模型、厂商，不是那种模式的设置）。正在用的本机模型不能删。
 
-/** 换润色时一起给的自定义服务的两项（地址、额外参数）：没给的不算改，照设置里的 */
+/** 换润色时一起给的自定义服务的几项（模型名独立记住、地址、额外参数）：没给的不算改，照设置里的 */
 const polishChanges = (polish, { customUrl, customParams } = {}) => ({
   polish,
+  ...(typeof polish === "string" && polish.startsWith("custom/") && polish.slice("custom/".length).trim()
+    ? { customModel: polish.slice("custom/".length).trim() }
+    : {}),
   ...(customUrl === undefined ? {} : { customUrl }),
   ...(customParams === undefined ? {} : { customParams }),
 });

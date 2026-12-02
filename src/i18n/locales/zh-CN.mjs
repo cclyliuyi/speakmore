@@ -239,6 +239,7 @@ export default {
       privateTranscriber: "private（离线）方式用哪个本机模型转文字，只能是本机模型，要先下载好",
       polish: "local（混合）方式把文字交给哪一家的哪个模型整理，写成 厂商/模型；自定义服务写 custom/模型名",
       customUrl: "自定义服务的地址（兼容 OpenAI 接口的那种），比如 https://api.example.com/v1",
+      customModel: "自定义服务的最近一次模型名（单独记住，切换至别家模型后再切回来不用重填）",
       customParams:
         '发给自定义服务的额外请求参数，一段 JSON 对象，比如 {"reasoning_effort": "minimal"}；验证和整理都带上，不能写 model、messages、stream',
       modelSource:
@@ -267,6 +268,7 @@ export default {
         to: "划词翻译译成什么：一种语言，卡片上能临时换成别的",
         model: "划词翻译交给哪一家的哪个模型，写成 厂商/模型，和语音那边的模型无关；自定义服务写 custom/模型名",
         customUrl: "划词翻译用的自定义服务的地址（兼容 OpenAI 接口的那种），和语音那边的分开",
+        customModel: "划词翻译自定义服务的最近一次模型名（单独记住，切换至别家模型后再切回来不用重填）",
         customParams: "发给划词翻译的自定义服务的额外请求参数，一段 JSON 对象；不能写 model、messages、stream",
       },
       theme: "界面用哪套主题",
@@ -513,6 +515,11 @@ export default {
       copied: "已复制",
       dismiss: "不相关",
       close: "关闭",
+    },
+    voiceSearch: {
+      found: "已为你找到 {count} 条相关笔记",
+      empty: "未在笔记中找到相关内容",
+      failed: "笔记检索失败：{reason}",
     },
   },
 
