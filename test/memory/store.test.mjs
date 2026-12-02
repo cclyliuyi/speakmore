@@ -93,9 +93,27 @@ test("syncFolders 增量索引授权笔记目录、清理已删除文件与移�
   });
   assert.ok(hits.some((h) => h.source === "markdown" && h.title === "a.md"));
 
+  // 切换到云端 Embedding 模型后，即使原文件没改动也自动用新模型重算向量
+  const cloudEmbedder = createEmbedder({
+    cloud: {
+      baseUrl: "https://api.example.com/v1",
+      apiKey: "sk-test",
+      model: "BAAI/bge-m3",
+      fetch: async (_url, init) => {
+        const { input } = JSON.parse(init.body);
+        const texts = Array.isArray(input) ? input : [input];
+        return Response.json({
+          data: texts.map((_, index) => ({ index, embedding: [0.6, 0.8, 0, 0] })),
+        });
+      },
+    },
+  });
+  const switched = await store.syncFolders([vault], { embedder: cloudEmbedder });
+  assert.equal(switched.updatedFiles, 2);
+
   // 从磁盘删除 b.md 后同步，索引跟着清理
   rmSync(noteB);
-  await store.syncFolders([vault], { embedder });
+  await store.syncFolders([vault], { embedder: cloudEmbedder });
   assert.equal(store.stats().noteFiles, 1);
 
   // clear 只清空索引，不删原笔记 noteA

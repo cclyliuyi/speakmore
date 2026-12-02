@@ -15,6 +15,7 @@ export {
   LOCAL_EMBED_DIM,
   LOCAL_EMBED_MODEL,
   localEmbed,
+  testCloudEmbedding,
 } from "./embedder.mjs";
 export { chunkMarkdown, IGNORED_DIRS, scanMarkdownFolder } from "./markdown.mjs";
 export { openMemoryStore } from "./store.mjs";

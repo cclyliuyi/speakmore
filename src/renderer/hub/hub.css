@@ -1487,8 +1487,47 @@
   color: var(--problem);
 }
 
+.setting-note[data-tone="ok"] {
+  color: var(--ok);
+}
+
+.setting-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.memory-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-2);
+  background: var(--fill-thin);
+  border-radius: var(--radius-block);
+  box-shadow: var(--ring);
+}
+
 .memory-block {
   align-items: flex-start;
+  padding-top: 0;
+  border-top: none;
+}
+
+.memory-embed-api {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.memory-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.memory-field .input {
+  width: 100%;
 }
 
 .setting-desc {

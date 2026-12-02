@@ -257,6 +257,86 @@ export function hybridScore(queryText, queryVec, docText, docVec, { mode = "loca
   return 0.5 * Math.max(0, cos) + 0.5 * overlap;
 }
 
+async function postEmbeddings({
+  baseUrl,
+  apiKey,
+  model,
+  input,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 8000,
+  signal,
+}) {
+  const endpoint = `${baseUrl.replace(/\/+$/, "")}/embeddings`;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const mergedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const response = await fetchImpl(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ model, input }),
+    signal: mergedSignal,
+  });
+  const text = await response.text();
+  let payload = null;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    // 非 JSON 报错按状态码说明
+  }
+  if (!response.ok) {
+    const detail = payload?.error?.message || payload?.message || payload?.detail || "";
+    throw new Error(detail ? `HTTP ${response.status}：${detail}` : `HTTP ${response.status}`);
+  }
+  const list = payload?.data;
+  if (!Array.isArray(list) || list.length === 0) throw new Error("embeddings 响应缺少 data");
+  return list
+    .slice()
+    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+    .map((entry) => new Float32Array(entry.embedding));
+}
+
+function redactKey(message, apiKey) {
+  const raw = String(message ?? "未知错误");
+  return apiKey ? raw.replaceAll(apiKey, "***") : raw;
+}
+
+/**
+ * 测试云端 Embedding API 连通性，返回向量维度与延迟，绝不在错误里泄露密钥。
+ * @param {{ baseUrl?: string, apiKey?: string, model?: string, fetch?: typeof fetch, timeoutMs?: number }} options
+ * @returns {Promise<{ ok: boolean, dim?: number, latencyMs?: number, model?: string, error?: string }>}
+ */
+export async function testCloudEmbedding({ baseUrl, apiKey, model, fetch = globalThis.fetch, timeoutMs = 8000 } = {}) {
+  const url = String(baseUrl ?? "").trim();
+  const key = String(apiKey ?? "").trim();
+  const modelName = String(model ?? "").trim();
+  if (!url) return { ok: false, error: "请先填写 API 地址（Base URL）" };
+  if (!modelName) return { ok: false, error: "请先填写 Embedding 模型名" };
+  if (!key) return { ok: false, error: "请先填写 API Key" };
+
+  const startedAt = performance.now();
+  try {
+    const [vec] = await postEmbeddings({
+      baseUrl: url,
+      apiKey: key,
+      model: modelName,
+      input: "ping",
+      fetchImpl: fetch,
+      timeoutMs,
+    });
+    if (!vec || vec.length === 0) return { ok: false, error: "返回的向量为空" };
+    return {
+      ok: true,
+      dim: vec.length,
+      latencyMs: Math.max(1, Math.round(performance.now() - startedAt)),
+      model: modelName,
+    };
+  } catch (error) {
+    return { ok: false, error: redactKey(error?.message ?? error, key) };
+  }
+}
+
 /**
  * 装出一个统一向量器：默认用本地零依赖向量；如果给了云端配置，优先调 /embeddings，失败自动回退到本地。
  * @param {object} [options]
@@ -278,51 +358,46 @@ export function createEmbedder({ cloud = null, log = null } = {}) {
   if (!cloud?.baseUrl || !cloud?.apiKey || !cloud?.model) return local;
 
   const fetchImpl = cloud.fetch ?? globalThis.fetch;
-  const endpoint = `${cloud.baseUrl.replace(/\/+$/, "")}/embeddings`;
   const timeoutMs = cloud.timeoutMs ?? 8000;
-
-  async function requestCloud(input, signal) {
-    const timeout = AbortSignal.timeout(timeoutMs);
-    const mergedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    const response = await fetchImpl(endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${cloud.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ model: cloud.model, input }),
-      signal: mergedSignal,
-    });
-    if (!response.ok) throw new Error(`embeddings HTTP ${response.status}`);
-    const payload = await response.json();
-    const list = payload?.data;
-    if (!Array.isArray(list) || list.length === 0) throw new Error("embeddings 响应缺少 data");
-    return list
-      .slice()
-      .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
-      .map((entry) => new Float32Array(entry.embedding));
-  }
 
   return {
     model: cloud.model,
     isLocal: false,
     async embed(text, signal) {
       try {
-        const [vec] = await requestCloud(text, signal);
+        const [vec] = await postEmbeddings({
+          baseUrl: cloud.baseUrl,
+          apiKey: cloud.apiKey,
+          model: cloud.model,
+          input: text,
+          fetchImpl,
+          timeoutMs,
+          signal,
+        });
         return { model: cloud.model, vec, isLocal: false };
       } catch (error) {
-        log?.warn?.("memory_cloud_embed_fallback", { error: String(error?.message ?? error) });
+        log?.warn?.("memory_cloud_embed_fallback", { error: redactKey(error?.message ?? error, cloud.apiKey) });
         return { model: LOCAL_EMBED_MODEL, vec: localEmbed(text), isLocal: true };
       }
     },
     async embedBatch(texts, signal) {
       if (texts.length === 0) return [];
       try {
-        const vecs = await requestCloud(texts, signal);
+        const vecs = await postEmbeddings({
+          baseUrl: cloud.baseUrl,
+          apiKey: cloud.apiKey,
+          model: cloud.model,
+          input: texts,
+          fetchImpl,
+          timeoutMs,
+          signal,
+        });
         if (vecs.length !== texts.length) throw new Error("embeddings 数量不匹配");
         return vecs.map((vec) => ({ model: cloud.model, vec, isLocal: false }));
       } catch (error) {
-        log?.warn?.("memory_cloud_embed_batch_fallback", { error: String(error?.message ?? error) });
+        log?.warn?.("memory_cloud_embed_batch_fallback", {
+          error: redactKey(error?.message ?? error, cloud.apiKey),
+        });
         return texts.map((text) => ({ model: LOCAL_EMBED_MODEL, vec: localEmbed(text), isLocal: true }));
       }
     },

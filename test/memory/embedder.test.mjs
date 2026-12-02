@@ -10,6 +10,7 @@ import {
   LOCAL_EMBED_DIM,
   LOCAL_EMBED_MODEL,
   localEmbed,
+  testCloudEmbedding,
 } from "../../src/memory/embedder.mjs";
 
 test("extractTerms 提取中英文词元并过滤常见停用词", () => {
@@ -74,4 +75,34 @@ test("createEmbedder 在云端失败时自动回退到本地向量", async () =>
   assert.equal(batch.length, 2);
   assert.equal(batch[0].isLocal, true);
   assert.equal(warnings.length, 2);
+});
+
+test("testCloudEmbedding 返回向量维度与耗时，且出错时不泄露 API Key", async () => {
+  const missing = await testCloudEmbedding({ baseUrl: "", model: "bge-m3", apiKey: "sk-1" });
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /API 地址/);
+
+  const okRes = await testCloudEmbedding({
+    baseUrl: "https://api.example.com/v1/",
+    model: "BAAI/bge-m3",
+    apiKey: "sk-secret",
+    fetch: async (url, init) => {
+      assert.equal(url, "https://api.example.com/v1/embeddings");
+      assert.equal(init.headers.Authorization, "Bearer sk-secret");
+      return Response.json({ data: [{ index: 0, embedding: [0.1, 0.2, 0.3, 0.4] }] });
+    },
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.dim, 4);
+  assert.ok(okRes.latencyMs >= 1);
+
+  const errRes = await testCloudEmbedding({
+    baseUrl: "https://api.example.com/v1",
+    model: "BAAI/bge-m3",
+    apiKey: "sk-secret-leak",
+    fetch: async () => new Response(JSON.stringify({ error: { message: "bad key sk-secret-leak" } }), { status: 401 }),
+  });
+  assert.equal(errRes.ok, false);
+  assert.match(errRes.error, /HTTP 401/);
+  assert.ok(!errRes.error.includes("sk-secret-leak"));
 });

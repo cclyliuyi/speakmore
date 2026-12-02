@@ -34,6 +34,7 @@ import { createTranslator, LocalizedError, msg, problemOf, resolveLocale, SYSTEM
 import { createInstance } from "../instance.mjs";
 import { LANGUAGES } from "../languages.mjs";
 import { alsoLogTo, log } from "../log.mjs";
+import { createEmbedder, testCloudEmbedding } from "../memory/index.mjs";
 import { chipOf, downloadSize, MODELS, makerOf, measuredOn, SOURCES, tagsOn } from "../models/catalog.mjs";
 import { sizeText } from "../models/describe.mjs";
 import { createLocalModels, freeBytesAt } from "../models/library.mjs";
@@ -56,6 +57,7 @@ import {
   LOCAL_MODEL_MEMORY,
   lookupOf,
   MAX_TRANSLATE_TARGETS,
+  MEMORY_EMBED_MODES,
   overridingEnv,
   patchSettings,
   resolveSettings,
@@ -225,6 +227,9 @@ const CAPTION_HEIGHT = 44;
 /** 划词翻译自己的自定义服务的 key 存在哪（keyFile 的厂商 id）、从哪个环境变量来：和语音那边的 custom 分开 */
 const LOOKUP_CUSTOM_KEY = "lookupcustom";
 const LOOKUP_CUSTOM_KEY_ENV = "SPEAKMORE_LOOKUP_CUSTOM_API_KEY";
+/** 跨时间语义共振云端 Embedding API 的独立加密密钥 */
+const MEMORY_EMBED_KEY = "memoryembed";
+const MEMORY_EMBED_KEY_ENV = "SPEAKMORE_MEMORY_EMBED_API_KEY";
 /** 关于里"在 GitHub 上看"打开的地方 */
 const HOMEPAGE = "https://github.com/cclyliuyi/speakmore";
 /** 这台机器是哪类芯片：本地模型的实测按它挑（models/catalog.mjs 的 CHIPS） */
@@ -1176,6 +1181,43 @@ async function main() {
   const currentMemoryFolders = () =>
     JSON.parse(resolveSettings({ file: PATHS.settingsFile, env: process.env }).memoryFolders.value);
 
+  const memoryEmbedKeys = createKeyStore({ file: keyFile(PATHS, MEMORY_EMBED_KEY), safeStorage });
+  function memoryEmbedKey() {
+    const fromEnv = process.env[MEMORY_EMBED_KEY_ENV]?.trim();
+    if (fromEnv) return { apiKey: fromEnv, source: "env" };
+    try {
+      const stored = memoryEmbedKeys.load();
+      return stored ? { apiKey: stored, source: "stored" } : null;
+    } catch {
+      return null;
+    }
+  }
+  function resolvedEmbedConfig() {
+    const settings = resolveSettings({ file: PATHS.settingsFile, env: process.env });
+    const mode = settings.memoryEmbedMode.value;
+    const url = settings.memoryEmbedUrl.value;
+    const model = settings.memoryEmbedModel.value;
+    const ownKey = memoryEmbedKey();
+    const reusableCustomKey =
+      !ownKey && url && url === settings.customUrl.value ? (keys.keyOf("custom")?.apiKey ?? null) : null;
+    return {
+      mode,
+      url,
+      model,
+      hasKey: Boolean(ownKey),
+      keySource: ownKey?.source ?? null,
+      canReuseCustomKey: Boolean(reusableCustomKey),
+      apiKey: ownKey?.apiKey ?? reusableCustomKey,
+    };
+  }
+  function getMemoryEmbedder() {
+    const cfg = resolvedEmbedConfig();
+    if (cfg.mode === "api" && cfg.url && cfg.model && cfg.apiKey) {
+      return createEmbedder({ cloud: { baseUrl: cfg.url, apiKey: cfg.apiKey, model: cfg.model }, log });
+    }
+    return createEmbedder({ log });
+  }
+
   async function compareViaModel({ system, user, signal }) {
     const settings = resolveSettings({ file: PATHS.settingsFile, env: process.env });
     const route = service?.route ?? ROUTE;
@@ -1192,7 +1234,7 @@ async function main() {
     if (lookupCfg?.choice) {
       const key =
         lookupCfg.choice.vendor === "custom"
-          ? (lookupCustomKeys.keyOf(LOOKUP_CUSTOM_KEY)?.apiKey ?? null)
+          ? (lookupCustomKey()?.apiKey ?? null)
           : (keys.keyOf(lookupCfg.choice.vendor)?.apiKey ?? null);
       candidates.push({
         choice: lookupCfg.choice,
@@ -1254,10 +1296,11 @@ async function main() {
     paste: (text) => helper.paste(text),
     copy: (text) => clipboard.writeText(text),
     complete: compareViaModel,
+    getEmbedder: getMemoryEmbedder,
     log,
   });
 
-  if (!e2e) {
+  if (!e2e && currentMemoryResurfacingSetting()) {
     setTimeout(() => {
       memory
         .syncAll()
@@ -1515,7 +1558,14 @@ async function main() {
       contextAware: currentContextAwareSetting(),
       autoLearn: currentAutoLearnSetting(),
       memoryResurfacing: currentMemoryResurfacingSetting(),
-      memory: { folders: currentMemoryFolders(), stats: memory.stats() },
+      memory: {
+        folders: currentMemoryFolders(),
+        stats: memory.stats(),
+        embed: (() => {
+          const { mode, url, model, hasKey, keySource, canReuseCustomKey } = resolvedEmbedConfig();
+          return { mode, modes: MEMORY_EMBED_MODES, url, model, hasKey, keySource, canReuseCustomKey };
+        })(),
+      },
       // 程序坞里显示不显示：只有 Mac 有程序坞，别处这一行不显示
       dockIcon: { supported: Boolean(app.dock), shown: currentDockIcon() },
       // 语音翻译译成哪几种（第一种是默认）、能选哪些、最多几种
@@ -1842,11 +1892,43 @@ async function main() {
     if (!value) {
       memory.close("disabled");
       tellBar("memory:resonance", null);
+    } else if (!e2e) {
+      memory
+        .syncAll()
+        .catch((error) => log.warn("memory_enable_sync_failed", { error: String(error?.message ?? error) }));
     }
     log.info("memory_resurfacing_changed", { memoryResurfacing: value });
     setupChanged();
     const variable = overridingEnv("memoryResurfacing", process.env);
     return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
+  });
+  handle("memory:save-embed", async (_event, form) => {
+    const mode = String(form?.mode ?? "local");
+    saveSetting(PATHS.settingsFile, "memoryEmbedMode", mode);
+    saveSetting(PATHS.settingsFile, "memoryEmbedUrl", String(form?.url ?? ""));
+    saveSetting(PATHS.settingsFile, "memoryEmbedModel", String(form?.model ?? ""));
+    const rawKey = typeof form?.apiKey === "string" ? form.apiKey.trim() : "";
+    if (rawKey) memoryEmbedKeys.save(rawKey);
+    else if (form?.clearKey) memoryEmbedKeys.clear();
+    log.info("memory_embed_saved", { mode, hasUrl: Boolean(form?.url), hasModel: Boolean(form?.model) });
+    setupChanged();
+    if (!e2e && currentMemoryResurfacingSetting()) {
+      memory
+        .syncAll()
+        .catch((error) => log.warn("memory_embed_resync_failed", { error: String(error?.message ?? error) }));
+    }
+    return { ok: true };
+  });
+  handle("memory:test-embed", async (_event, form) => {
+    const settings = resolveSettings({ file: PATHS.settingsFile, env: process.env });
+    const rawUrl = String(form?.url ?? settings.memoryEmbedUrl.value).trim();
+    const normalizedUrl = rawUrl ? rawUrl.replace(/\/+$/, "").replace(/\/embeddings$/, "") : "";
+    const model = String(form?.model ?? settings.memoryEmbedModel.value).trim();
+    const typedKey = typeof form?.apiKey === "string" ? form.apiKey.trim() : "";
+    const fallbackCustom =
+      normalizedUrl && normalizedUrl === settings.customUrl.value ? (keys.keyOf("custom")?.apiKey ?? "") : "";
+    const apiKey = typedKey || memoryEmbedKey()?.apiKey || fallbackCustom;
+    return testCloudEmbedding({ baseUrl: normalizedUrl, apiKey, model });
   });
   handle("memory:add-folder", async () => {
     const picked = await dialog.showOpenDialog(hubWindow ?? undefined, {

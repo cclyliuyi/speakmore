@@ -254,6 +254,9 @@ export default {
       autoLearn: "贴出文字后短时跟踪你手动改错的人名或专业词，自动记入本机词典",
       memoryResurfacing: "长段口述上屏后，后台用本机轻量检索撞库历史语音与授权笔记，命中时在悬浮条静默提醒",
       memoryFolders: "授权只读扫描的本地 Markdown / Obsidian 笔记文件夹（JSON 数组），绝不修改原笔记文件",
+      memoryEmbedMode: "语义共振向量化方式：local 为本机零依赖离线轻量模型，api 为 OpenAI 兼容 /embeddings 接口",
+      memoryEmbedUrl: "云端 Embedding 服务的基础地址（兼容 OpenAI /embeddings），如 https://api.siliconflow.cn/v1",
+      memoryEmbedModel: "云端 Embedding 模型名称，如 BAAI/bge-m3 或 text-embedding-3-small",
       dockIcon: "Mac 的程序坞里显示不显示 SpeakMore：on 显示，off 只待在菜单栏",
       translate: {
         to: "语音翻译译成什么：一种或几种语言（en、ja，逗号隔开），第一种是默认，悬浮条上能临时换成别的几种",
@@ -328,6 +331,10 @@ export default {
   shown: {
     on: "显示",
     off: "不显示",
+  },
+  memoryEmbedModes: {
+    local: "本机离线轻量模型（零下载、零显存）",
+    api: "云端 Embedding API（OpenAI 兼容）",
   },
   outputScripts: {
     simplified: "简体",
@@ -987,7 +994,8 @@ export default {
     memoryResurfacing: "跨时间语义共振（事中唤醒）",
     memoryResurfacingFailed: "语义共振开关未能更改：{reason}",
     memory: {
-      title: "跨时间记忆与授权笔记",
+      experimental: "实验性",
+      title: "授权本地笔记文件夹",
       safetyNote:
         "严格只读扫描 Markdown（.md / .markdown），绝不写入或修改你的笔记目录；索引仅保存在 SpeakMore 数据目录（memory.db）。",
       stats: "已索引 {dictations} 条历史语音 · {files} 篇笔记（{chunks} 个片段）",
@@ -1002,6 +1010,20 @@ export default {
       scanned: "扫描完成：{files} 篇笔记（本次更新 {updated} 篇）",
       cleared: "已清空全部记忆索引（原笔记文件未受任何影响）",
       failed: "记忆设置操作失败：{reason}",
+      embedMode: "Embedding 向量方式",
+      embedLocalNote: "本机零依赖轻量向量模型：不联网、不下载额外模型，按中英文语义特征与概念覆盖度检索。",
+      embedUrl: "API 地址（Base URL）",
+      embedModel: "Embedding 模型名",
+      embedKey: "API Key",
+      embedKeyPlaceholder: "sk-...",
+      embedKeySaved: "已加密保存（留空则保持当前 Key）",
+      embedKeyReusedHint: "留空也可尝试复用与「自定义服务」同地址的 Key",
+      embedSave: "保存配置",
+      embedTest: "测试连通性",
+      embedTesting: "正在请求 /embeddings 验证连通性…",
+      embedSaved: "Embedding 配置已保存",
+      embedTestOk: "连通成功：{model}（向量维度 {dim}，耗时 {ms} ms）",
+      embedTestFailed: "连通失败：{reason}",
     },
     openAtLogin: "开机启动",
     dockIcon: "在程序坞中显示",

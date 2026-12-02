@@ -384,6 +384,9 @@ export default {
       "autoLearn": "貼出文字後短時跟蹤你手動改錯的人名或專業詞，自動記入本機詞典",
       "memoryResurfacing": "長段口述上屏後，後臺用本機輕量檢索撞庫歷史語音與授權筆記，命中時在懸浮條靜默提醒",
       "memoryFolders": "授權只讀掃描的本地 Markdown / Obsidian 筆記資料夾（JSON 陣列），絕不修改原筆記檔案",
+      "memoryEmbedMode": "語義共振向量化方式：local 為本機零依賴離線輕量模型，api 為 OpenAI 相容 /embeddings 介面",
+      "memoryEmbedUrl": "雲端 Embedding 服務的基礎地址（相容 OpenAI /embeddings），如 https://api.siliconflow.cn/v1",
+      "memoryEmbedModel": "雲端 Embedding 模型名稱，如 BAAI/bge-m3 或 text-embedding-3-small",
       "dockIcon": "Mac 的程式塢裡顯示不顯示 SpeakMore：on 顯示，off 只待在選單欄",
       "translate": {
         "to": "語音翻譯譯成什麼：一種或幾種語言（en、ja，逗號隔開），第一種是預設，懸浮條上能臨時換成別的幾種"
@@ -457,6 +460,10 @@ export default {
   "shown": {
     "on": "顯示",
     "off": "不顯示"
+  },
+  "memoryEmbedModes": {
+    "local": "本機離線輕量模型（零下載、零視訊記憶體）",
+    "api": "雲端 Embedding API（OpenAI 相容）"
   },
   "outputScripts": {
     "simplified": "簡體",
@@ -1181,7 +1188,8 @@ export default {
     "memoryResurfacing": "跨時間語義共振（事中喚醒）",
     "memoryResurfacingFailed": "語義共振開關未能更改：{reason}",
     "memory": {
-      "title": "跨時間記憶與授權筆記",
+      "experimental": "實驗性",
+      "title": "授權本地筆記資料夾",
       "safetyNote": "嚴格只讀掃描 Markdown（.md / .markdown），絕不寫入或修改你的筆記目錄；索引僅儲存在 SpeakMore 資料目錄（memory.db）。",
       "stats": "已索引 {dictations} 條歷史語音 · {files} 篇筆記（{chunks} 個片段）",
       "addFolder": "授權筆記資料夾…",
@@ -1194,7 +1202,21 @@ export default {
       "scanning": "正在後臺掃描並建立輕量向量索引…",
       "scanned": "掃描完成：{files} 篇筆記（本次更新 {updated} 篇）",
       "cleared": "已清空全部記憶索引（原筆記檔案未受任何影響）",
-      "failed": "記憶設定操作失敗：{reason}"
+      "failed": "記憶設定操作失敗：{reason}",
+      "embedMode": "Embedding 向量方式",
+      "embedLocalNote": "本機零依賴輕量向量模型：不聯網、不下載額外模型，按中英文語義特徵與概念覆蓋度檢索。",
+      "embedUrl": "API 地址（Base URL）",
+      "embedModel": "Embedding 模型名",
+      "embedKey": "API Key",
+      "embedKeyPlaceholder": "sk-...",
+      "embedKeySaved": "已加密儲存（留空則保持當前 Key）",
+      "embedKeyReusedHint": "留空也可嘗試複用與「自定義服務」同地址的 Key",
+      "embedSave": "儲存配置",
+      "embedTest": "測試連通性",
+      "embedTesting": "正在請求 /embeddings 驗證連通性…",
+      "embedSaved": "Embedding 配置已儲存",
+      "embedTestOk": "連通成功：{model}（向量維度 {dim}，耗時 {ms} ms）",
+      "embedTestFailed": "連通失敗：{reason}"
     },
     "openAtLogin": "開機啟動",
     "dockIcon": "在程式塢中顯示",

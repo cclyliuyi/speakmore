@@ -67,9 +67,9 @@ const oneOf = (choices) => new LocalizedError(msg("settings.oneOf", { choices: c
  *   private（数据隐私）只有一跳：privateTranscriber，只能是本机模型；和 local 的第一跳分开存，各换各的。
  */
 /** 显示不显示的一项（SHOWN），默认显示 */
-const shownSetting = (env) => ({
+const shownSetting = (env, defaultValue = "on") => ({
   env,
-  default: "on",
+  default: defaultValue,
   choices: SHOWN,
   parse(value) {
     const id = value.trim().toLowerCase();
@@ -78,6 +78,8 @@ const shownSetting = (env) => ({
   },
   label: (value) => msg(`shown.${value}`),
 });
+
+export const MEMORY_EMBED_MODES = Object.freeze(["local", "api"]);
 
 export const SETTINGS = {
   // 每个动作一项 hotkey.<动作>：hotkey.dictate、hotkey.cancel（docs/hotkey-research.md 5.2）
@@ -299,8 +301,8 @@ export const SETTINGS = {
   contextAware: shownSetting("SPEAKMORE_CONTEXT_AWARE"),
   // 贴字后短时跟踪用户手动修正（人名/专有词改写），自动记入本机词典（默认开启）
   autoLearn: shownSetting("SPEAKMORE_AUTO_LEARN"),
-  // 跨时间语义共振：长段口述后静默检索历史语音与授权笔记（默认开启）
-  memoryResurfacing: shownSetting("SPEAKMORE_MEMORY_RESURFACING"),
+  // 跨时间语义共振（实验性功能，默认关闭）：打开后由用户授权笔记目录并选择向量方式
+  memoryResurfacing: shownSetting("SPEAKMORE_MEMORY_RESURFACING", "off"),
   // 授权只读扫描的本地 Markdown / Obsidian 笔记文件夹列表（JSON 字符串数组）
   memoryFolders: {
     env: "SPEAKMORE_MEMORY_FOLDERS",
@@ -309,6 +311,30 @@ export const SETTINGS = {
     choices: null,
     parse: parseMemoryFolders,
     store: (value) => JSON.parse(value),
+  },
+  // 语义共振向量化方式：local（本机离线轻量模型）或 api（OpenAI 兼容 /embeddings 接口）
+  memoryEmbedMode: {
+    env: "SPEAKMORE_MEMORY_EMBED_MODE",
+    default: "local",
+    choices: MEMORY_EMBED_MODES,
+    parse(value) {
+      const id = value.trim().toLowerCase();
+      if (!MEMORY_EMBED_MODES.includes(id)) throw oneOf(MEMORY_EMBED_MODES);
+      return id;
+    },
+    label: (value) => msg(`memoryEmbedModes.${value}`),
+  },
+  memoryEmbedUrl: {
+    env: "SPEAKMORE_MEMORY_EMBED_URL",
+    default: "",
+    choices: null,
+    parse: (value) => (value.trim() === "" ? "" : normalizeBaseUrl(value)),
+  },
+  memoryEmbedModel: {
+    env: "SPEAKMORE_MEMORY_EMBED_MODEL",
+    default: "",
+    choices: null,
+    parse: (value) => value.trim(),
   },
   // Mac 的程序坞里显示不显示：显示时和别的应用一样，有启动动画、运行中的小点，⌘Tab 切得过去；关掉就只待在菜单栏。
   // 别的系统没有程序坞，这项不起作用

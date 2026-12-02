@@ -499,23 +499,53 @@
           </div>
           <p class="setting-note" id="auto-learn-note" role="status" hidden></p>
           <div class="setting">
-            <label class="setting-title" for="memory-resurfacing" data-i18n="preferences.memoryResurfacing">Ambient memory resurfacing</label>
+            <div class="setting-title-row">
+              <label class="setting-title" for="memory-resurfacing" data-i18n="preferences.memoryResurfacing">Ambient memory resurfacing</label>
+              <span class="tag" data-i18n="preferences.memory.experimental">Experimental</span>
+            </div>
             <input type="checkbox" class="switch" id="memory-resurfacing" />
           </div>
           <p class="setting-note" id="memory-resurfacing-note" role="status" hidden></p>
-          <div class="setting memory-block" id="memory-folders-block">
-            <div class="setting-text">
-              <p class="setting-title" data-i18n="preferences.memory.title">Memory &amp; Authorized Notes</p>
-              <p class="setting-desc" data-i18n="preferences.memory.safetyNote">Strictly read-only scan of Markdown (.md / .markdown) files. Your note folders are never written to or modified; index lives solely in SpeakMore's data directory (memory.db).</p>
-              <p class="setting-desc" id="memory-stats"></p>
-              <ul class="memory-folders" id="memory-folders"></ul>
-              <div class="memory-actions">
-                <button type="button" class="button small" id="memory-add-folder" data-i18n="preferences.memory.addFolder">Authorize folder…</button>
-                <button type="button" class="button small" id="memory-rescan" data-i18n="preferences.memory.rescan">Rescan</button>
-                <button type="button" class="button small" id="memory-clear" data-i18n="preferences.memory.clear">Clear index</button>
+          <div class="memory-panel" id="memory-config-panel" hidden>
+            <div class="setting memory-block" id="memory-folders-block">
+              <div class="setting-text">
+                <p class="setting-title" data-i18n="preferences.memory.title">Authorized note folders</p>
+                <p class="setting-desc" data-i18n="preferences.memory.safetyNote">Strictly read-only scan of Markdown (.md / .markdown) files. Your note folders are never written to or modified; index lives solely in SpeakMore's data directory (memory.db).</p>
+                <p class="setting-desc" id="memory-stats"></p>
+                <ul class="memory-folders" id="memory-folders"></ul>
+                <div class="memory-actions">
+                  <button type="button" class="button small" id="memory-add-folder" data-i18n="preferences.memory.addFolder">Authorize folder…</button>
+                  <button type="button" class="button small" id="memory-rescan" data-i18n="preferences.memory.rescan">Rescan</button>
+                  <button type="button" class="button small" id="memory-clear" data-i18n="preferences.memory.clear">Clear index</button>
+                </div>
+                <p class="setting-note" id="memory-note" role="status" hidden></p>
               </div>
-              <p class="setting-note" id="memory-note" role="status" hidden></p>
             </div>
+            <div class="setting">
+              <label class="setting-title" for="memory-embed-mode" data-i18n="preferences.memory.embedMode">Embedding method</label>
+              <select class="select" id="memory-embed-mode"></select>
+            </div>
+            <p class="setting-desc" id="memory-embed-local-note" data-i18n="preferences.memory.embedLocalNote">Offline lightweight model: zero downloads and zero network calls, matching by semantic features and term coverage.</p>
+            <div class="memory-embed-api" id="memory-embed-api-fields" hidden>
+              <div class="memory-field">
+                <label class="setting-label" for="memory-embed-url" data-i18n="preferences.memory.embedUrl">API Base URL</label>
+                <input type="url" class="input" id="memory-embed-url" placeholder="https://api.siliconflow.cn/v1" spellcheck="false" />
+              </div>
+              <div class="memory-field">
+                <label class="setting-label" for="memory-embed-model" data-i18n="preferences.memory.embedModel">Embedding model</label>
+                <input type="text" class="input" id="memory-embed-model" placeholder="BAAI/bge-m3" spellcheck="false" />
+              </div>
+              <div class="memory-field">
+                <label class="setting-label" for="memory-embed-key" data-i18n="preferences.memory.embedKey">API Key</label>
+                <input type="password" class="input" id="memory-embed-key" placeholder="sk-..." autocomplete="off" spellcheck="false" />
+                <p class="setting-desc" id="memory-embed-key-hint" hidden></p>
+              </div>
+              <div class="memory-actions">
+                <button type="button" class="button small primary" id="memory-embed-save" data-i18n="preferences.memory.embedSave">Save settings</button>
+                <button type="button" class="button small" id="memory-embed-test" data-i18n="preferences.memory.embedTest">Test connection</button>
+              </div>
+            </div>
+            <p class="setting-note" id="memory-embed-note" role="status" hidden></p>
           </div>
           <!-- 从终端启动时登记不了开机启动，整行不显示 -->
           <div class="setting" id="open-at-login-row">

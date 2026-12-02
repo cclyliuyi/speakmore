@@ -177,17 +177,46 @@ export function createSettings({ refresh }) {
     $("live-preview").checked = setup.livePreview;
     $("context-aware").checked = setup.contextAware !== false;
     $("auto-learn").checked = setup.autoLearn !== false;
-    $("memory-resurfacing").checked = setup.memoryResurfacing !== false;
-    renderMemory(setup.memory);
+    $("memory-resurfacing").checked = setup.memoryResurfacing === true;
+    renderMemory(setup.memory, setup.memoryResurfacing === true);
   }
 
-  function renderMemory(memory) {
+  function syncEmbedFields(mode) {
+    const isApi = mode === "api";
+    $("memory-embed-local-note").hidden = isApi;
+    $("memory-embed-api-fields").hidden = !isApi;
+  }
+
+  function renderMemory(memory, enabled) {
+    $("memory-config-panel").hidden = !enabled;
     if (!memory) return;
     $("memory-stats").textContent = t("preferences.memory.stats", {
       dictations: memory.stats?.dictations ?? 0,
       files: memory.stats?.noteFiles ?? 0,
       chunks: memory.stats?.noteChunks ?? 0,
     });
+    const embed = memory.embed ?? {};
+    const modes = embed.modes ?? ["local", "api"];
+    fillSelect(
+      $("memory-embed-mode"),
+      modes.map((id) => [id, t(`memoryEmbedModes.${id}`)]),
+      embed.mode ?? "local",
+    );
+    $("memory-embed-url").value = embed.url ?? "";
+    $("memory-embed-model").value = embed.model ?? "";
+    $("memory-embed-key").value = "";
+    $("memory-embed-key").placeholder = embed.hasKey
+      ? t("preferences.memory.embedKeySaved")
+      : t("preferences.memory.embedKeyPlaceholder");
+    const hint = $("memory-embed-key-hint");
+    if (!embed.hasKey && embed.canReuseCustomKey) {
+      hint.textContent = t("preferences.memory.embedKeyReusedHint");
+      hint.hidden = false;
+    } else {
+      hint.hidden = true;
+    }
+    syncEmbedFields(embed.mode ?? "local");
+
     const list = $("memory-folders");
     const folders = memory.folders ?? [];
     if (folders.length === 0) {
@@ -404,6 +433,72 @@ export function createSettings({ refresh }) {
       await refresh();
     } catch (error) {
       showNote("memory-note", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
+    }
+  });
+
+  $("memory-embed-mode").addEventListener("change", async (event) => {
+    const mode = event.target.value;
+    syncEmbedFields(mode);
+    showNote("memory-embed-note", null);
+    if (mode === "local") {
+      try {
+        await window.speakmore.saveMemoryEmbed({
+          mode: "local",
+          url: $("memory-embed-url").value,
+          model: $("memory-embed-model").value,
+        });
+        showNote("memory-embed-note", t("preferences.memory.embedSaved"), "ok");
+        await refresh();
+      } catch (error) {
+        showNote("memory-embed-note", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
+      }
+    }
+  });
+
+  $("memory-embed-save").addEventListener("click", async () => {
+    showNote("memory-embed-note", null);
+    try {
+      await window.speakmore.saveMemoryEmbed({
+        mode: $("memory-embed-mode").value,
+        url: $("memory-embed-url").value,
+        model: $("memory-embed-model").value,
+        apiKey: $("memory-embed-key").value,
+      });
+      $("memory-embed-key").value = "";
+      showNote("memory-embed-note", t("preferences.memory.embedSaved"), "ok");
+      await refresh();
+    } catch (error) {
+      showNote("memory-embed-note", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
+    }
+  });
+
+  $("memory-embed-test").addEventListener("click", async () => {
+    const btn = $("memory-embed-test");
+    btn.disabled = true;
+    showNote("memory-embed-note", t("preferences.memory.embedTesting"));
+    try {
+      const result = await window.speakmore.testMemoryEmbed({
+        url: $("memory-embed-url").value,
+        model: $("memory-embed-model").value,
+        apiKey: $("memory-embed-key").value,
+      });
+      if (result.ok) {
+        showNote(
+          "memory-embed-note",
+          t("preferences.memory.embedTestOk", { model: result.model, dim: result.dim, ms: result.latencyMs }),
+          "ok",
+        );
+      } else {
+        showNote("memory-embed-note", t("preferences.memory.embedTestFailed", { reason: result.error }), "problem");
+      }
+    } catch (error) {
+      showNote(
+        "memory-embed-note",
+        t("preferences.memory.embedTestFailed", { reason: describeError(error) }),
+        "problem",
+      );
+    } finally {
+      btn.disabled = false;
     }
   });
 

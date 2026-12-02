@@ -94,6 +94,12 @@ export function openMemoryStore(dbFile) {
   `);
 
   const hasChunkWithModel = db.prepare("SELECT 1 FROM memory_chunks WHERE id = ? AND model = ? LIMIT 1");
+  const countMarkdownChunks = db.prepare(
+    "SELECT count(*) AS count FROM memory_chunks WHERE source = 'markdown' AND source_id = ?",
+  );
+  const hasMarkdownWithModel = db.prepare(
+    "SELECT 1 FROM memory_chunks WHERE source = 'markdown' AND source_id = ? AND model = ? LIMIT 1",
+  );
   const deleteBySourceId = db.prepare("DELETE FROM memory_chunks WHERE source = ? AND source_id = ?");
   const deleteByFolder = db.prepare("DELETE FROM memory_chunks WHERE folder = ?");
   const deleteFileByPath = db.prepare("DELETE FROM memory_files WHERE file_path = ?");
@@ -224,7 +230,11 @@ export function openMemoryStore(dbFile) {
         for (const file of files) {
           seenPaths.add(file.filePath);
           const prev = existingMap.get(file.filePath);
-          if (prev && prev.sha256 === file.sha256 && prev.size === file.size) continue;
+          const unchanged = prev && prev.sha256 === file.sha256 && prev.size === file.size;
+          if (unchanged) {
+            const total = countMarkdownChunks.get(file.filePath)?.count ?? 0;
+            if (total === 0 || hasMarkdownWithModel.get(file.filePath, embedder.model)) continue;
+          }
 
           const chunks = chunkMarkdown({ title: file.title, content: file.content });
           deleteBySourceId.run("markdown", file.filePath);

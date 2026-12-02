@@ -32,10 +32,12 @@ export function createMemoryController({
   paste,
   copy,
   complete = null,
+  getEmbedder = null,
   log = {},
 }) {
   const store = openMemoryStore(dbFile);
-  const embedder = createEmbedder({ log });
+  const defaultEmbedder = createEmbedder({ log });
+  const currentEmbedder = () => (typeof getEmbedder === "function" ? getEmbedder() : defaultEmbedder);
 
   let active = null;
   let compareAbort = null;
@@ -74,6 +76,7 @@ export function createMemoryController({
     /** 后台全量增量同步历史语音与授权笔记文件夹 */
     async syncAll() {
       if (closed) return { scannedFiles: 0, updatedFiles: 0, indexedChunks: 0 };
+      const embedder = currentEmbedder();
       const entries = readHistory();
       await store.syncHistory(entries, { embedder });
       return store.syncFolders(folders(), { embedder });
@@ -82,7 +85,7 @@ export function createMemoryController({
     /** 重新扫描已授权的笔记文件夹 */
     async rescanFolders() {
       if (closed) return { scannedFiles: 0, updatedFiles: 0, indexedChunks: 0 };
-      return store.syncFolders(folders(), { embedder });
+      return store.syncFolders(folders(), { embedder: currentEmbedder() });
     },
 
     /**
@@ -92,6 +95,7 @@ export function createMemoryController({
       if (closed || kind !== "dictate" || !text || text.trim() === "") return;
       if (!isEnabled()) return;
       try {
+        const embedder = currentEmbedder();
         await store.indexDictation({
           id: audioId,
           text,
@@ -102,7 +106,7 @@ export function createMemoryController({
           text,
           duration: durationSeconds ?? 0,
           excludeId: audioId,
-          embedder,
+          embedder: currentEmbedder(),
         });
         if (hits.length === 0 || closed || !isEnabled()) return;
         close("replaced");

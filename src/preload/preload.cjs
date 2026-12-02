@@ -111,6 +111,8 @@ contextBridge.exposeInMainWorld("speakmore", {
   removeMemoryFolder: (folder) => ipcRenderer.invoke("memory:remove-folder", folder),
   rescanMemory: () => ipcRenderer.invoke("memory:rescan"),
   clearMemoryIndex: () => ipcRenderer.invoke("memory:clear"),
+  saveMemoryEmbed: (form) => ipcRenderer.invoke("memory:save-embed", form),
+  testMemoryEmbed: (form) => ipcRenderer.invoke("memory:test-embed", form),
   onMemoryResonance: (callback) => ipcRenderer.on("memory:resonance", (_event, payload) => callback(payload)),
   memoryAct: (payload) => ipcRenderer.send("memory:act", payload),
   onMemoryCardView: (callback) => ipcRenderer.on("memory:card-view", (_event, view) => callback(view)),

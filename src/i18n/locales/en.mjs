@@ -271,6 +271,11 @@ export default {
         "After a long dictation is pasted, quietly check past voice logs and authorized local notes and show a gentle reminder on the voice bar when a strong match is found",
       memoryFolders:
         "Local Markdown / Obsidian note folders authorized for strictly read-only indexing (JSON array); original files are never modified",
+      memoryEmbedMode:
+        "Embedding method for memory resurfacing: local uses an offline lightweight model with zero downloads; api calls an OpenAI-compatible /embeddings endpoint",
+      memoryEmbedUrl:
+        "Base URL for cloud Embedding API (OpenAI-compatible /embeddings), e.g. https://api.siliconflow.cn/v1",
+      memoryEmbedModel: "Cloud Embedding model name, e.g. BAAI/bge-m3 or text-embedding-3-small",
       dockIcon: "Whether SpeakMore shows in the Mac Dock: on to show, off to stay in the menu bar only",
       lookup: {
         to: "What selection translation translates into: one language; the card can switch to another for one go",
@@ -349,6 +354,10 @@ export default {
   shown: {
     on: "Shown",
     off: "Hidden",
+  },
+  memoryEmbedModes: {
+    local: "On-device offline lightweight model (zero download)",
+    api: "Cloud Embedding API (OpenAI-compatible)",
   },
   outputScripts: {
     simplified: "Simplified",
@@ -1026,7 +1035,8 @@ export default {
     memoryResurfacing: "Ambient memory resurfacing",
     memoryResurfacingFailed: "Memory resurfacing setting not changed: {reason}",
     memory: {
-      title: "Memory & Authorized Notes",
+      experimental: "Experimental",
+      title: "Authorized note folders",
       safetyNote:
         "Strictly read-only scan of Markdown (.md / .markdown) files. Your note folders are never written to or modified; index lives solely in SpeakMore's data directory (memory.db).",
       stats: "Indexed {dictations} past dictations · {files} notes ({chunks} chunks)",
@@ -1041,6 +1051,21 @@ export default {
       scanned: "Scan complete: {files} notes ({updated} updated)",
       cleared: "Memory index cleared (your original note files were untouched)",
       failed: "Memory operation failed: {reason}",
+      embedMode: "Embedding method",
+      embedLocalNote:
+        "Offline lightweight model: zero downloads and zero network calls, matching by semantic features and term coverage.",
+      embedUrl: "API Base URL",
+      embedModel: "Embedding model",
+      embedKey: "API Key",
+      embedKeyPlaceholder: "sk-...",
+      embedKeySaved: "Encrypted & saved (leave blank to keep current key)",
+      embedKeyReusedHint: "Can also reuse your custom service key if the Base URL matches",
+      embedSave: "Save settings",
+      embedTest: "Test connection",
+      embedTesting: "Testing /embeddings connectivity…",
+      embedSaved: "Embedding settings saved",
+      embedTestOk: "Connected: {model} ({dim} dims, {ms} ms)",
+      embedTestFailed: "Connection failed: {reason}",
     },
     openAtLogin: "Launch at login",
     dockIcon: "Show in Dock",
