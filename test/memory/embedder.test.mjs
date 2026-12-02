@@ -7,9 +7,11 @@ import {
   encodeVector,
   extractTerms,
   hybridScore,
+  isFatalCloudConfigError,
   LOCAL_EMBED_DIM,
   LOCAL_EMBED_MODEL,
   localEmbed,
+  sanitizeEmbedInput,
   testCloudEmbedding,
 } from "../../src/memory/embedder.mjs";
 
@@ -155,4 +157,20 @@ test("cloud embedBatch 自动按 16 条分批，且 fallback=false 时显式抛�
   await assert.rejects(() => strictFail.embedBatch(["a"], { signal: ac.signal, fallback: true }), {
     name: "AbortError",
   });
+});
+
+test("sanitizeEmbedInput 剔除控制字符与内嵌图片 base64；isFatalCloudConfigError 区分配置错误与输入参数 400/429", () => {
+  const dirty = `正文开头\u0001![img](data:image/png;base64,AAAA1234==)\n\n${"x".repeat(500)}`;
+  const clean = sanitizeEmbedInput(dirty, 60);
+  assert.ok(!clean.includes("data:image"));
+  assert.ok(!clean.includes("\u0001"));
+  assert.ok([...clean].length <= 60);
+
+  assert.equal(isFatalCloudConfigError({ status: 401, message: "HTTP 401：Unauthorized" }), true);
+  assert.equal(isFatalCloudConfigError({ status: 400, message: "HTTP 400：Model does not exist." }), true);
+  assert.equal(
+    isFatalCloudConfigError({ status: 400, message: "HTTP 400：The parameter is invalid. Please check again." }),
+    false,
+  );
+  assert.equal(isFatalCloudConfigError({ status: 429, message: "HTTP 429：Rate limit" }), false);
 });

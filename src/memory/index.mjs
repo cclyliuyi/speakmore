@@ -17,6 +17,7 @@ export {
   localEmbed,
   testCloudEmbedding,
 } from "./embedder.mjs";
+export { focusExcerpt } from "./excerpt.mjs";
 export { parseVoiceSearchCommand } from "./intent.mjs";
 export { chunkMarkdown, IGNORED_DIRS, scanMarkdownFolder, scanMarkdownFolderAsync } from "./markdown.mjs";
 export {

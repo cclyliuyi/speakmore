@@ -61,6 +61,19 @@ body[data-phase="hidden"] .card {
   color: var(--ink);
 }
 
+.path-tip {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 1.4;
+  color: var(--ink-2);
+  background: var(--fill-thin);
+  border-radius: var(--radius-control);
+  box-shadow: var(--ring);
+  overflow-wrap: anywhere;
+}
+
 .pager {
   display: inline-flex;
   align-items: center;
@@ -98,6 +111,13 @@ body[data-phase="hidden"] .card {
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.excerpt-hit {
+  background: color-mix(in oklch, var(--primary) 22%, transparent);
+  color: var(--ink);
+  border-radius: 3px;
+  padding: 0 2px;
 }
 
 .compare-box {

@@ -5,6 +5,7 @@ import {
   compareResonance,
   createEmbedder,
   DEFAULT_MEMORY_THRESHOLD,
+  focusExcerpt,
   formatRelativeAge,
   IGNORED_DIRS,
   openMemoryStore,
@@ -86,10 +87,16 @@ export function createMemoryController({
     return {
       id: session.id,
       index: session.index,
-      hits: session.hits.map((item) => ({
-        ...item,
-        ageLabel: item.source === "markdown" ? item.title : formatRelativeAge(item.createdAt),
-      })),
+      hits: session.hits.map((item) => {
+        const focused = focusExcerpt(item.content, session.currentText);
+        return {
+          ...item,
+          excerpt: focused.text,
+          highlights: focused.highlights,
+          fullPath: item.source === "markdown" ? item.sourceId : null,
+          ageLabel: item.source === "markdown" ? item.title : formatRelativeAge(item.createdAt),
+        };
+      }),
       compare,
     };
   };

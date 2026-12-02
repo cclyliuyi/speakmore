@@ -5,6 +5,47 @@ export const LOCAL_EMBED_MODEL = "local-hash-v1";
 export const LOCAL_EMBED_DIM = 512;
 export const CLOUD_EMBED_BATCH_SIZE = 16;
 
+const FATAL_CONFIG_STATUS = new Set([401, 403, 404]);
+const FATAL_MODEL_MESSAGE = /model\s+(?:does not exist|not found|invalid|unsupported)|unsupported\s+model/i;
+// 避免 Biome 报控制字符正则告警，按码点清理不可见控制字符
+function stripControlChars(str) {
+  let out = "";
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code <= 0x08 || code === 0x0b || code === 0x0c || (code >= 0x0e && code <= 0x1f) || code === 0x7f) {
+      out += " ";
+    } else {
+      out += str[i];
+    }
+  }
+  return out;
+}
+
+/**
+ * 清洗单条待向量化文本：去掉控制字符与内嵌 base64 图片数据，压缩空白并截断到安全长度（防止触发云端 512 token 参数超限 400）。
+ */
+export function sanitizeEmbedInput(text, maxChars = 420) {
+  let clean = String(text ?? "")
+    .replace(/data:image\/[^;\s)]+;base64,[A-Za-z0-9+/=]+/gi, " ")
+    .trim();
+  clean = stripControlChars(clean).replace(/\s+/g, " ").trim();
+  if ([...clean].length > maxChars) {
+    clean = [...clean].slice(0, maxChars).join("").trim();
+  }
+  return clean || " ";
+}
+
+/**
+ * 判断云端报错是否属于必须立刻中止并提示用户的致命配置错误（鉴权失败、模型不存在等），
+ * 而输入超限 400 或限流 429 / 服务端 5xx 则交给上层退避重试或单条隔离。
+ */
+export function isFatalCloudConfigError(error) {
+  const status = error?.status;
+  if (FATAL_CONFIG_STATUS.has(status)) return true;
+  if (status === 400) return FATAL_MODEL_MESSAGE.test(String(error?.message ?? ""));
+  return false;
+}
+
 const EN_STOPWORDS = new Set([
   "the",
   "and",
@@ -270,6 +311,9 @@ async function postEmbeddings({
   timeoutMs = 8000,
   signal,
 }) {
+  const sanitizedInput = Array.isArray(input)
+    ? input.map((item) => sanitizeEmbedInput(item))
+    : sanitizeEmbedInput(input);
   const endpoint = `${baseUrl.replace(/\/+$/, "")}/embeddings`;
   const timeout = AbortSignal.timeout(timeoutMs);
   const mergedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -279,7 +323,7 @@ async function postEmbeddings({
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ model, input }),
+    body: JSON.stringify({ model, input: sanitizedInput }),
     signal: mergedSignal,
   });
   const text = await response.text();
@@ -293,6 +337,10 @@ async function postEmbeddings({
     const detail = payload?.error?.message || payload?.message || payload?.detail || "";
     const error = new Error(detail ? `HTTP ${response.status}：${detail}` : `HTTP ${response.status}`);
     error.status = response.status;
+    const retryAfterSec = Number(response.headers?.get?.("retry-after"));
+    if (Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
+      error.retryAfterMs = retryAfterSec * 1000;
+    }
     throw error;
   }
   const list = payload?.data;

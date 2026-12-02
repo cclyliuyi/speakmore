@@ -9,25 +9,66 @@ const bodyEl = $("body");
 
 let view = null;
 let feedbackTimer = null;
+let currentHoverText = "";
+
+function renderHighlightedExcerpt(target, text, highlights) {
+  const source = String(text ?? "");
+  const terms = Array.isArray(highlights) ? highlights.filter(Boolean) : [];
+  if (!source || terms.length === 0) {
+    target.textContent = source;
+    return;
+  }
+  const escaped = terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(`(${escaped.join("|")})`, "gi");
+  const nodes = [];
+  let lastIdx = 0;
+  for (const match of source.matchAll(re)) {
+    const at = match.index ?? 0;
+    if (at > lastIdx) nodes.push(document.createTextNode(source.slice(lastIdx, at)));
+    const mark = document.createElement("mark");
+    mark.className = "excerpt-hit";
+    mark.textContent = match[0];
+    nodes.push(mark);
+    lastIdx = at + match[0].length;
+  }
+  if (lastIdx < source.length) nodes.push(document.createTextNode(source.slice(lastIdx)));
+  target.replaceChildren(...(nodes.length > 0 ? nodes : [document.createTextNode(source)]));
+}
 
 function render() {
   document.body.dataset.phase = view ? "open" : "hidden";
-  if (!view) return;
+  if (!view) {
+    currentHoverText = "";
+    $("path-tip").hidden = true;
+    return;
+  }
 
   const hit = view.hits[view.index] ?? view.hits[0];
   if (!hit) return;
 
   $("source-tag").textContent =
     hit.source === "markdown" ? t("memory.card.markdownSource") : t("memory.card.dictationSource");
-  $("meta-text").textContent =
+  const titleLabel =
     hit.source === "markdown" ? (hit.heading ? `${hit.title} · ${hit.heading}` : hit.title) : hit.ageLabel;
+  const fullLabel =
+    hit.source === "markdown"
+      ? hit.heading
+        ? `${hit.fullPath ?? hit.sourceId ?? hit.title} · ${hit.heading}`
+        : (hit.fullPath ?? hit.sourceId ?? hit.title)
+      : hit.ageLabel;
+  $("meta-text").textContent = titleLabel;
+  $("meta-text").title = fullLabel;
+  currentHoverText = fullLabel;
+  $("path-tip").textContent = fullLabel;
+  $("path-tip").hidden = true;
+
   $("score-tag").textContent = t("memory.card.similarity", { percent: Math.round(hit.score * 100) });
   $("open-note").hidden = !(hit.source === "markdown" && hit.sourceId);
 
   const total = view.hits.length;
   $("pager").hidden = total <= 1;
   $("page-label").textContent = `${view.index + 1} / ${total}`;
-  $("excerpt").textContent = hit.content;
+  renderHighlightedExcerpt($("excerpt"), hit.excerpt ?? hit.content, hit.highlights);
 
   const compare = view.compare;
   $("compare-box").hidden = !compare;
@@ -88,6 +129,17 @@ bodyEl.addEventListener("pointerenter", () => {
   if (bodyEl.scrollHeight > bodyEl.clientHeight) window.speakmore.memoryCardScroll(true);
 });
 bodyEl.addEventListener("pointerleave", () => window.speakmore.memoryCardScroll(false));
+
+$("title-group").addEventListener("pointerenter", () => {
+  if (!currentHoverText) return;
+  $("path-tip").hidden = false;
+  report();
+});
+$("title-group").addEventListener("pointerleave", () => {
+  if ($("path-tip").hidden) return;
+  $("path-tip").hidden = true;
+  report();
+});
 
 window.speakmore.onLocaleChanged((locale) => {
   setLocale(locale);

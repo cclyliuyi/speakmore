@@ -32,7 +32,7 @@
 
     <article class="card" id="card" role="dialog" aria-live="polite">
       <header class="head">
-        <div class="title-group">
+        <div class="title-group" id="title-group">
           <span class="tag" id="source-tag"></span>
           <span class="meta" id="meta-text"></span>
           <span class="tag" id="score-tag"></span>
@@ -50,6 +50,8 @@
           <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
         </button>
       </header>
+
+      <p class="path-tip" id="path-tip" hidden></p>
 
       <div class="body" id="body">
         <p class="excerpt" id="excerpt"></p>

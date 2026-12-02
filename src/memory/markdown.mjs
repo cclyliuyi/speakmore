@@ -19,13 +19,43 @@ export const IGNORED_DIRS = new Set([
 
 const MARKDOWN_EXTS = new Set([".md", ".markdown"]);
 
-/** 去掉开头的 YAML frontmatter（--- ... ---），避免属性配置干扰正文语义 */
-function stripFrontmatter(text) {
-  if (!text.startsWith("---")) return text;
-  const end = text.indexOf("\n---", 3);
-  if (end === -1) return text;
-  const after = text.indexOf("\n", end + 4);
-  return after === -1 ? "" : text.slice(after + 1);
+const PURE_TAG_LINE = /^(?:[-*]\s*)?(?:#(?!\s)[\p{L}\p{N}_/-]+[\s,，、;；/]*)+$/u;
+const DATAVIEW_META_LINE = /^(?:[-*]\s*)?[A-Za-z0-9_\u4e00-\u9fff-]{1,32}::\s*.*$/;
+const ONLY_IMAGE_EMBED_LINE = /^!(?:\[\[[^\]]+\]\]|\[[^\]]*\]\([^)]+\))$/;
+const DIVIDER_LINE = /^[-*_]{3,}\s*$/;
+
+/** 去掉开头的 BOM 与 YAML frontmatter（--- ... ---），避免属性配置干扰正文语义 */
+export function stripFrontmatter(text) {
+  const normalized = String(text ?? "")
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n?/g, "\n");
+  const trimmed = normalized.replace(/^\s+/, "");
+  if (!trimmed.startsWith("---")) return normalized;
+  const end = trimmed.indexOf("\n---", 3);
+  if (end === -1) return normalized;
+  const after = trimmed.indexOf("\n", end + 4);
+  return after === -1 ? "" : trimmed.slice(after + 1);
+}
+
+/** 清理笔记中纯 #标签行、Dataview 键值属性（key:: value）、图片嵌入与分隔线等非正文噪声 */
+export function cleanMarkdownNoise(text) {
+  const lines = String(text ?? "").split("\n");
+  const kept = [];
+  for (const line of lines) {
+    const s = line.trim();
+    if (!s) {
+      kept.push("");
+      continue;
+    }
+    if (PURE_TAG_LINE.test(s) || DATAVIEW_META_LINE.test(s) || ONLY_IMAGE_EMBED_LINE.test(s) || DIVIDER_LINE.test(s)) {
+      continue;
+    }
+    kept.push(line);
+  }
+  return kept
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 function buildNoteEntry(root, fullPath, entryName, mtimeMs, size, raw) {
@@ -167,7 +197,7 @@ export async function scanMarkdownFolderAsync(
  * @returns {Array<{ heading: string | null, content: string }>}
  */
 export function chunkMarkdown({ title, content, maxChars = 650, minChars = 25 }) {
-  const body = stripFrontmatter(String(content ?? "").replace(/\r\n?/g, "\n")).trim();
+  const body = cleanMarkdownNoise(stripFrontmatter(content));
   if (!body) return [];
 
   const sections = [];

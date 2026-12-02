@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { focusExcerpt } from "../../src/memory/excerpt.mjs";
 import { chunkMarkdown, scanMarkdownFolder, scanMarkdownFolderAsync } from "../../src/memory/markdown.mjs";
 
 let vaultDir;
@@ -78,4 +79,34 @@ created: 2026-10-01
   assert.ok(!chunks[0].content.includes("tags:"));
   assert.equal(chunks[1].heading, "功耗约束");
   assert.match(chunks[1].content, /^功耗约束：/);
+});
+
+test("chunkMarkdown 与 focusExcerpt 自动清理 BOM、标签行与 Dataview 属性并定位到关键词所在段", () => {
+  const raw = `\uFEFF
+---
+tags: [obsidian, ai]
+---
+#ai #电磁空间 #笔记
+source:: https://example.com
+![[diagram.png]]
+
+这里是开头很长的无关废话介绍，主要讲了一些背景寒暄和今天天气。
+
+到了后面这一段才真正开始讨论：电磁空间中的具身智能需要结合超表面天线阵列的波束成形约束来实现低功耗感知。
+
+最后再写一点收尾总结，感谢大家的阅读与反馈。`;
+
+  const chunks = chunkMarkdown({ title: "研究记录", content: raw, maxChars: 900 });
+  assert.equal(chunks.length, 1);
+  assert.ok(!chunks[0].content.includes("#ai #电磁空间"));
+  assert.ok(!chunks[0].content.includes("source::"));
+  assert.ok(!chunks[0].content.includes("diagram.png"));
+
+  const focused = focusExcerpt(raw, "电磁空间 具身智能 天线", { maxChars: 130 });
+  assert.match(focused.text, /电磁空间/);
+  assert.match(focused.text, /天线/);
+  assert.ok(!focused.text.includes("#ai"));
+  assert.ok(!focused.text.includes("source::"));
+  assert.ok(focused.highlights.includes("电磁"));
+  assert.ok(focused.highlights.includes("天线"));
 });

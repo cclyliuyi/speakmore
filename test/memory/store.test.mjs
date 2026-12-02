@@ -242,3 +242,45 @@ test("按当前 model+dim 在 SQL 过滤候选且高中低三档阈值（0.78 / 
   assert.equal(probeMed.hits[2].title, "other.md");
   assert.equal(probeMed.hits[2].aboveThreshold, false);
 });
+
+test("syncFolders 遇 429 限流自动退避重试；遇单条输入 400 参数错误降级逐条并只跳过异常块而不中止整库", async () => {
+  const vault = join(dir, "vault-resilience");
+  mkdirSync(vault, { recursive: true });
+  writeFileSync(
+    join(vault, "note.md"),
+    `# 第一段\n\n这里是正常的端侧语音管线正文内容，详细讨论功耗控制与冷启动调度优化策略。\n\n## 坏块章节\n\nBAD_CHUNK_TOO_LONG 需要被单独跳过而不能拖垮整篇。\n\n## 第三段\n\n这里是另一段正常的低功耗蓝牙同步策略说明，确保跨设备稳定低延迟传输。`,
+  );
+
+  let rateLimitedOnce = false;
+  const flakyEmbedder = {
+    model: "BAAI/bge-m3",
+    isLocal: false,
+    async embed() {
+      return { model: "BAAI/bge-m3", vec: new Float32Array([1, 0, 0, 0]), isLocal: false };
+    },
+    async embedBatch(texts) {
+      if (!rateLimitedOnce) {
+        rateLimitedOnce = true;
+        const err = new Error("HTTP 429：Rate limit exceeded");
+        err.status = 429;
+        throw err;
+      }
+      if (texts.some((t) => t.includes("BAD_CHUNK_TOO_LONG"))) {
+        const err = new Error("HTTP 400：The parameter is invalid. Please check again.");
+        err.status = 400;
+        throw err;
+      }
+      return texts.map(() => ({ model: "BAAI/bge-m3", vec: new Float32Array([1, 0, 0, 0]), isLocal: false }));
+    },
+  };
+
+  const res = await store.syncFolders([vault], {
+    embedder: flakyEmbedder,
+    retryDelaysMs: [5, 5],
+  });
+  assert.equal(res.scannedFiles, 1);
+  assert.equal(res.updatedFiles, 1);
+  // 共 3 个分块，跳过 1 个仍报 400 的坏块后，正常落库 2 块且整库同步未报错中止
+  assert.equal(res.indexedChunks, 2);
+  assert.equal(store.stats().noteChunks, 2);
+});

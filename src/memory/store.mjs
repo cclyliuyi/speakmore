@@ -2,7 +2,15 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { cosineSimilarity, decodeVector, encodeVector, hybridScore, LOCAL_EMBED_MODEL } from "./embedder.mjs";
+import {
+  cosineSimilarity,
+  decodeVector,
+  encodeVector,
+  hybridScore,
+  isFatalCloudConfigError,
+  LOCAL_EMBED_MODEL,
+  sanitizeEmbedInput,
+} from "./embedder.mjs";
 import { chunkMarkdown, scanMarkdownFolderAsync } from "./markdown.mjs";
 
 // 跨时间语义共振的独立向量存储（<SPEAKMORE_HOME>/data/memory.db）。
@@ -32,7 +40,7 @@ export function thresholdFor(level = DEFAULT_MEMORY_THRESHOLD, { isLocal = false
 const SCHEMA_VERSION = 2;
 const MIN_INDEX_CHARS = 25;
 const MAX_SCAN_CHUNKS = 100000;
-const FATAL_HTTP_STATUS = new Set([400, 401, 403, 404]);
+const DEFAULT_RETRY_DELAYS_MS = Object.freeze([2000, 5000, 12000, 25000]);
 const yieldTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function abortError(signal) {
@@ -55,15 +63,47 @@ function sleepAbortable(ms, signal) {
   });
 }
 
-async function embedBatchStrict(embedder, texts, signal) {
+async function embedWithRetry(embedder, texts, signal, retryDelaysMs) {
   const options = { signal, fallback: embedder.isLocal !== false };
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await embedder.embedBatch(texts, options);
+    } catch (error) {
+      if (signal?.aborted || error?.name === "AbortError") throw error;
+      if (embedder.isLocal !== false || isFatalCloudConfigError(error) || error?.status === 400) {
+        throw error;
+      }
+      if (attempt >= retryDelaysMs.length) throw error;
+      // 免费或限流接口遇到 429 / 5xx / 网络抖动时按指数退避等待重试
+      const delay = Math.min(30_000, Math.max(retryDelaysMs[attempt], error?.retryAfterMs ?? 0));
+      await sleepAbortable(delay, signal);
+    }
+  }
+}
+
+async function embedBatchResilient(embedder, texts, signal, retryDelaysMs = DEFAULT_RETRY_DELAYS_MS) {
   try {
-    return await embedder.embedBatch(texts, options);
+    return await embedWithRetry(embedder, texts, signal, retryDelaysMs);
   } catch (error) {
     if (signal?.aborted || error?.name === "AbortError") throw error;
-    if (FATAL_HTTP_STATUS.has(error?.status) || embedder.isLocal !== false) throw error;
-    await sleepAbortable(600, signal);
-    return await embedder.embedBatch(texts, options);
+    if (embedder.isLocal !== false || error?.status !== 400 || isFatalCloudConfigError(error)) {
+      throw error;
+    }
+    // 整批因单条超限/异常字符触发输入级 400：缩紧长度并拆成单条重试，跳过确实无效的那条而不拖垮整库
+    const results = [];
+    for (const rawText of texts) {
+      if (signal?.aborted) throw abortError(signal);
+      const compact = sanitizeEmbedInput(rawText, 240);
+      try {
+        const [item] = await embedWithRetry(embedder, [compact], signal, retryDelaysMs);
+        results.push(item ?? null);
+      } catch (itemError) {
+        if (signal?.aborted || itemError?.name === "AbortError") throw itemError;
+        if (isFatalCloudConfigError(itemError) || itemError?.status !== 400) throw itemError;
+        results.push(null);
+      }
+    }
+    return results;
   }
 }
 
@@ -285,7 +325,7 @@ export function openMemoryStore(dbFile) {
      * 增量补建历史语音索引（仅补尚未按当前模型建索引的记录）。
      * @param {Array<{ id: string, text: string, createdAt: string }>} entries
      */
-    async syncHistory(entries, { embedder, signal = null }) {
+    async syncHistory(entries, { embedder, signal = null, retryDelaysMs = DEFAULT_RETRY_DELAYS_MS }) {
       const pending = entries.filter((entry) => {
         const cleaned = String(entry?.text ?? "").trim();
         if (!entry?.id || cleaned.length < MIN_INDEX_CHARS) return false;
@@ -298,17 +338,20 @@ export function openMemoryStore(dbFile) {
       for (let i = 0; i < pending.length; i += batchSize) {
         if (signal?.aborted) return { indexed, aborted: true };
         const batch = pending.slice(i, i + batchSize);
-        const embedded = await embedBatchStrict(
+        const embedded = await embedBatchResilient(
           embedder,
           batch.map((e) => e.text.trim()),
           signal,
+          retryDelaysMs,
         );
         if (signal?.aborted) return { indexed, aborted: true };
         db.exec("BEGIN");
         try {
           for (let j = 0; j < batch.length; j++) {
+            const item = embedded[j];
+            if (!item?.vec) continue;
             const entry = batch[j];
-            const { model, vec } = embedded[j];
+            const { model, vec } = item;
             upsertChunk.run({
               id: `dictate:${entry.id}`,
               source: "dictation",
@@ -338,7 +381,10 @@ export function openMemoryStore(dbFile) {
      * 增量只读扫描授权文件夹中的 Markdown 笔记，同步到 memory.db（全程异步让出事件循环，支持中止）。
      * @param {readonly string[]} folders
      */
-    async syncFolders(folders, { embedder, now = () => new Date(), onProgress = null, signal = null }) {
+    async syncFolders(
+      folders,
+      { embedder, now = () => new Date(), onProgress = null, signal = null, retryDelaysMs = DEFAULT_RETRY_DELAYS_MS },
+    ) {
       const wanted = new Set(folders);
       // 清理已经被用户移除授权的文件夹索引
       for (const { folder } of listAllFolders.all()) {
@@ -394,10 +440,11 @@ export function openMemoryStore(dbFile) {
           const chunks = chunkMarkdown({ title: file.title, content: file.content });
           const embedded =
             chunks.length > 0
-              ? await embedBatchStrict(
+              ? await embedBatchResilient(
                   embedder,
                   chunks.map((c) => `${file.title}\n${c.content}`),
                   signal,
+                  retryDelaysMs,
                 )
               : [];
           if (signal?.aborted) {
@@ -408,8 +455,10 @@ export function openMemoryStore(dbFile) {
           try {
             deleteBySourceId.run("markdown", file.filePath);
             for (let idx = 0; idx < chunks.length; idx++) {
+              const item = embedded[idx];
+              if (!item?.vec) continue;
               const chunk = chunks[idx];
-              const { model, vec } = embedded[idx];
+              const { model, vec } = item;
               upsertChunk.run({
                 id: `md:${hashText(file.filePath)}:${idx}`,
                 source: "markdown",
