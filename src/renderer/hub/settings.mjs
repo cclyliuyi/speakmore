@@ -222,6 +222,12 @@ export function createSettings({ refresh }) {
     }
   }
 
+  const THRESHOLD_PCT = {
+    high: { cloud: 78, local: 38 },
+    medium: { cloud: 72, local: 30 },
+    low: { cloud: 62, local: 22 },
+  };
+
   function formatEmbedEngine(model, isLocal) {
     if (isLocal || !model || model === "local-hash-v1") return t("preferences.memory.engineLocal");
     return t("preferences.memory.engineCloud", { model });
@@ -314,6 +320,17 @@ export function createSettings({ refresh }) {
       hint.hidden = true;
     }
     applyEmbedView(embed);
+
+    const threshold = memory.threshold ?? {};
+    const thresholdChoices = threshold.choices ?? ["high", "medium", "low"];
+    const thresholdValue = threshold.value ?? "medium";
+    fillSelect(
+      $("memory-threshold"),
+      thresholdChoices.map((id) => [id, t(`memoryThresholds.${id}`)]),
+      thresholdValue,
+    );
+    const pct = THRESHOLD_PCT[thresholdValue] ?? THRESHOLD_PCT.medium;
+    $("memory-threshold-desc").textContent = t("preferences.memory.thresholdDesc", pct);
 
     const list = $("memory-folders");
     const folders = memory.folders ?? [];
@@ -487,6 +504,16 @@ export function createSettings({ refresh }) {
         t("preferences.memoryResurfacingFailed", { reason: describeError(error) }),
         "problem",
       );
+    }
+    await refresh();
+  });
+
+  $("memory-threshold").addEventListener("change", async (event) => {
+    showNote("memory-note", null);
+    try {
+      await window.speakmore.setMemoryThreshold(event.target.value);
+    } catch (error) {
+      showNote("memory-note", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
     }
     await refresh();
   });

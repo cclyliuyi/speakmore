@@ -276,6 +276,8 @@ export default {
       memoryEmbedUrl:
         "Base URL for cloud Embedding API (OpenAI-compatible /embeddings), e.g. https://api.siliconflow.cn/v1",
       memoryEmbedModel: "Cloud Embedding model name, e.g. BAAI/bge-m3 or text-embedding-3-small",
+      memoryThreshold:
+        "Match strictness for memory resurfacing: high (strict, close match only), medium (recommended), or low (relaxed, broad match)",
       dockIcon: "Whether SpeakMore shows in the Mac Dock: on to show, off to stay in the menu bar only",
       lookup: {
         to: "What selection translation translates into: one language; the card can switch to another for one go",
@@ -358,6 +360,11 @@ export default {
   memoryEmbedModes: {
     local: "On-device offline lightweight model (zero download)",
     api: "Cloud Embedding API (OpenAI-compatible)",
+  },
+  memoryThresholds: {
+    high: "High (strict · close match only)",
+    medium: "Medium (recommended)",
+    low: "Low (relaxed · broad match)",
   },
   outputScripts: {
     simplified: "Simplified",
@@ -1076,6 +1083,9 @@ export default {
       embedSaved: "Embedding settings saved; rebuilding index in background",
       embedTestOk: "Connected: {model} ({dim} dims, {ms} ms)",
       embedTestFailed: "Connection failed: {reason}",
+      threshold: "Match threshold",
+      thresholdDesc:
+        "Auto-resurface threshold: Cloud ≥ {cloud}% · Offline ≥ {local}% (higher = stricter, lower = broader)",
       testQueryLabel: "Test retrieval",
       testQueryPlaceholder: "Type a thought or keywords to test matching notes and dictations…",
       testQueryRun: "Test search",

@@ -58,6 +58,7 @@ import {
   lookupOf,
   MAX_TRANSLATE_TARGETS,
   MEMORY_EMBED_MODES,
+  MEMORY_THRESHOLDS,
   overridingEnv,
   patchSettings,
   resolveSettings,
@@ -1180,6 +1181,8 @@ async function main() {
     resolveSettings({ file: PATHS.settingsFile, env: process.env }).memoryResurfacing.value === "on";
   const currentMemoryFolders = () =>
     JSON.parse(resolveSettings({ file: PATHS.settingsFile, env: process.env }).memoryFolders.value);
+  const currentMemoryThreshold = () =>
+    resolveSettings({ file: PATHS.settingsFile, env: process.env }).memoryThreshold.value;
 
   const memoryEmbedKeys = createKeyStore({ file: keyFile(PATHS, MEMORY_EMBED_KEY), safeStorage });
   function memoryEmbedKey() {
@@ -1298,6 +1301,7 @@ async function main() {
     complete: compareViaModel,
     openFile: (filePath) => shell.openPath(filePath),
     getEmbedder: getMemoryEmbedder,
+    getThresholdLevel: currentMemoryThreshold,
     onProgress: () => setupChanged(),
     watchFolders: !e2e,
     log,
@@ -1565,6 +1569,7 @@ async function main() {
         folders: currentMemoryFolders(),
         stats: memory.stats(),
         sync: memory.syncState(),
+        threshold: { value: currentMemoryThreshold(), choices: MEMORY_THRESHOLDS },
         embed: (() => {
           const { mode, url, model, hasKey, keySource, canReuseCustomKey } = resolvedEmbedConfig();
           return { mode, modes: MEMORY_EMBED_MODES, url, model, hasKey, keySource, canReuseCustomKey };
@@ -1907,6 +1912,14 @@ async function main() {
     log.info("memory_resurfacing_changed", { memoryResurfacing: value });
     setupChanged();
     const variable = overridingEnv("memoryResurfacing", process.env);
+    return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
+  });
+  handle("setup:set-memory-threshold", (_event, wanted) => {
+    saveSetting(PATHS.settingsFile, "memoryThreshold", wanted);
+    const value = currentMemoryThreshold();
+    log.info("memory_threshold_changed", { memoryThreshold: value });
+    setupChanged();
+    const variable = overridingEnv("memoryThreshold", process.env);
     return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
   });
   handle("memory:save-embed", async (_event, form) => {

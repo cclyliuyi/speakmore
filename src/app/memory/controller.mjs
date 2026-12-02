@@ -3,6 +3,7 @@ import { extname } from "node:path";
 import {
   compareResonance,
   createEmbedder,
+  DEFAULT_MEMORY_THRESHOLD,
   formatRelativeAge,
   IGNORED_DIRS,
   openMemoryStore,
@@ -37,6 +38,7 @@ export function createMemoryController({
   complete = null,
   openFile = null,
   getEmbedder = null,
+  getThresholdLevel = () => DEFAULT_MEMORY_THRESHOLD,
   onProgress = null,
   watchFolders = false,
   watchDebounceMs = 8000,
@@ -292,6 +294,7 @@ export function createMemoryController({
           text,
           duration: durationSeconds ?? 0,
           excludeId: audioId,
+          thresholdLevel: getThresholdLevel(),
           embedder: currentEmbedder(),
         });
         if (hits.length === 0 || closed || !isEnabled()) return;
@@ -398,7 +401,12 @@ export function createMemoryController({
 
     async testSearch(text) {
       try {
-        const res = await store.testSearch({ text, embedder: currentEmbedder(), limit: 3 });
+        const res = await store.testSearch({
+          text,
+          embedder: currentEmbedder(),
+          limit: 3,
+          thresholdLevel: getThresholdLevel(),
+        });
         if (!res.ok) return res;
         return {
           ...res,

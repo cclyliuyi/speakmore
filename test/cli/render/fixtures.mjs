@@ -67,6 +67,7 @@ export const settings = {
   memoryEmbedMode: { value: "local", source: "default" },
   memoryEmbedUrl: { value: "", source: "default" },
   memoryEmbedModel: { value: "", source: "default" },
+  memoryThreshold: { value: "medium", source: "default" },
   dockIcon: { value: "on", source: "default" },
   theme: { value: "ink", source: "default" },
   language: { value: "system", source: "default" },

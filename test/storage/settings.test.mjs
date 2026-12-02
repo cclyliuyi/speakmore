@@ -68,6 +68,7 @@ test("没有文件也没有环境变量时全用默认值", () => {
     memoryEmbedMode: { value: "local", source: "default" },
     memoryEmbedUrl: { value: "", source: "default" },
     memoryEmbedModel: { value: "", source: "default" },
+    memoryThreshold: { value: "medium", source: "default" },
     dockIcon: { value: "on", source: "default" },
     theme: { value: "ink", source: "default" },
     language: { value: "system", source: "default" },
@@ -82,7 +83,7 @@ test("memoryFolders 校验 JSON 字符串数组并去重规整", () => {
   }
 });
 
-test("memoryEmbedMode / memoryEmbedUrl / memoryEmbedModel 校验与规整", () => {
+test("memoryEmbedMode / memoryEmbedUrl / memoryEmbedModel / memoryThreshold 校验与规整", () => {
   assert.equal(saveSetting(file, "memoryEmbedMode", "API").value, "api");
   assert.throws(() => saveSetting(file, "memoryEmbedMode", "other"), LocalizedError);
   assert.equal(
@@ -91,6 +92,9 @@ test("memoryEmbedMode / memoryEmbedUrl / memoryEmbedModel 校验与规整", () =
   );
   assert.equal(saveSetting(file, "memoryEmbedUrl", "").value, "");
   assert.equal(saveSetting(file, "memoryEmbedModel", "  BAAI/bge-m3  ").value, "BAAI/bge-m3");
+  assert.equal(saveSetting(file, "memoryThreshold", "HIGH").value, "high");
+  assert.equal(saveSetting(file, "memoryThreshold", "low").value, "low");
+  assert.throws(() => saveSetting(file, "memoryThreshold", "extreme"), LocalizedError);
 });
 
 test("语音翻译译成什么：一个、逗号隔开的几个、JSON 数组都认，规整成去重的 id 列表、文件里存成数组；第一种是默认", () => {

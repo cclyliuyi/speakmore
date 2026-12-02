@@ -257,6 +257,8 @@ export default {
       memoryEmbedMode: "语义共振向量化方式：local 为本机零依赖离线轻量模型，api 为 OpenAI 兼容 /embeddings 接口",
       memoryEmbedUrl: "云端 Embedding 服务的基础地址（兼容 OpenAI /embeddings），如 https://api.siliconflow.cn/v1",
       memoryEmbedModel: "云端 Embedding 模型名称，如 BAAI/bge-m3 或 text-embedding-3-small",
+      memoryThreshold:
+        "跨时间语义共振匹配严格度：high 高（强相关才提醒）、medium 中（推荐）、low 低（宽松，沾边即提醒）",
       dockIcon: "Mac 的程序坞里显示不显示 SpeakMore：on 显示，off 只待在菜单栏",
       translate: {
         to: "语音翻译译成什么：一种或几种语言（en、ja，逗号隔开），第一种是默认，悬浮条上能临时换成别的几种",
@@ -335,6 +337,11 @@ export default {
   memoryEmbedModes: {
     local: "本机离线轻量模型（零下载、零显存）",
     api: "云端 Embedding API（OpenAI 兼容）",
+  },
+  memoryThresholds: {
+    high: "高（严格 · 仅强相关）",
+    medium: "中（推荐）",
+    low: "低（宽松 · 沾边即提醒）",
   },
   outputScripts: {
     simplified: "简体",
@@ -1034,6 +1041,8 @@ export default {
       embedSaved: "已保存 Embedding 配置，正在后台用当前模型重建索引",
       embedTestOk: "连通成功：{model}（向量维度 {dim}，耗时 {ms} ms）",
       embedTestFailed: "连通失败：{reason}",
+      threshold: "匹配严格度",
+      thresholdDesc: "当前档位自动提醒阈值：云端 ≥ {cloud}% · 本机离线 ≥ {local}%（高更精准少打扰，低更容易触发）",
       testQueryLabel: "测试检索",
       testQueryPlaceholder: "输入一句想法或关键词，验证能否命中历史语音与笔记…",
       testQueryRun: "测试检索",

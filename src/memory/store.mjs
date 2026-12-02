@@ -8,8 +8,26 @@ import { chunkMarkdown, scanMarkdownFolderAsync } from "./markdown.mjs";
 // 跨时间语义共振的独立向量存储（<SPEAKMORE_HOME>/data/memory.db）。
 // 独立于 history.db，不会影响现有历史表的版本迁移和回退。
 
-export const DEFAULT_LOCAL_THRESHOLD = 0.26;
-export const DEFAULT_CLOUD_THRESHOLD = 0.62;
+export const MEMORY_THRESHOLDS = Object.freeze(["high", "medium", "low"]);
+export const DEFAULT_MEMORY_THRESHOLD = "medium";
+export const MEMORY_THRESHOLD_VALUES = Object.freeze({
+  high: Object.freeze({ cloud: 0.78, local: 0.38 }),
+  medium: Object.freeze({ cloud: 0.72, local: 0.3 }),
+  low: Object.freeze({ cloud: 0.62, local: 0.22 }),
+});
+
+export const DEFAULT_LOCAL_THRESHOLD = MEMORY_THRESHOLD_VALUES.medium.local;
+export const DEFAULT_CLOUD_THRESHOLD = MEMORY_THRESHOLD_VALUES.medium.cloud;
+
+/**
+ * 按用户设置的严格度档位与向量引擎类型给出默认触发阈值。
+ * @param {"high" | "medium" | "low"} [level]
+ * @param {{ isLocal?: boolean }} [options]
+ */
+export function thresholdFor(level = DEFAULT_MEMORY_THRESHOLD, { isLocal = false } = {}) {
+  const preset = MEMORY_THRESHOLD_VALUES[level] ?? MEMORY_THRESHOLD_VALUES[DEFAULT_MEMORY_THRESHOLD];
+  return isLocal ? preset.local : preset.cloud;
+}
 
 const SCHEMA_VERSION = 2;
 const MIN_INDEX_CHARS = 25;
@@ -450,6 +468,7 @@ export function openMemoryStore(dbFile) {
       cooldownHours = 24,
       limit = 3,
       threshold = null,
+      thresholdLevel = DEFAULT_MEMORY_THRESHOLD,
       embedder,
       now = () => new Date(),
     }) {
@@ -461,7 +480,7 @@ export function openMemoryStore(dbFile) {
       const currentHash = hashText(cleaned);
       const dismissed = new Set(listDismissed.all(currentHash).map((row) => row.chunkId));
       const cutoffMs = now().getTime() - cooldownHours * 3600 * 1000;
-      const minScore = threshold ?? (query.isLocal ? DEFAULT_LOCAL_THRESHOLD : DEFAULT_CLOUD_THRESHOLD);
+      const minScore = threshold ?? thresholdFor(thresholdLevel, { isLocal: query.isLocal });
 
       return scoreCandidates({ cleaned, query, minScore, excludeId, cutoffMs, dismissed, limit }).hits;
     },
@@ -469,13 +488,13 @@ export function openMemoryStore(dbFile) {
     /**
      * 设置页测试检索：无冷却期和字数门槛，按当前模型返回 Top N 真实命中与是否达到自动提醒阈值。
      */
-    async testSearch({ text, embedder, limit = 3 }) {
+    async testSearch({ text, embedder, limit = 3, thresholdLevel = DEFAULT_MEMORY_THRESHOLD }) {
       const cleaned = String(text ?? "").trim();
       if (!cleaned) return { ok: false, error: "请输入要测试检索的句子" };
 
       const startedAt = performance.now();
       const [query] = await embedder.embedBatch([cleaned], { fallback: false });
-      const defaultThreshold = query.isLocal ? DEFAULT_LOCAL_THRESHOLD : DEFAULT_CLOUD_THRESHOLD;
+      const defaultThreshold = thresholdFor(thresholdLevel, { isLocal: query.isLocal });
       const { scanned, hits } = scoreCandidates({ cleaned, query, minScore: 0, limit });
 
       return {
@@ -484,6 +503,7 @@ export function openMemoryStore(dbFile) {
         isLocal: Boolean(query.isLocal),
         dim: query.vec.length,
         threshold: defaultThreshold,
+        thresholdLevel,
         scanned,
         latencyMs: Math.max(1, Math.round(performance.now() - startedAt)),
         hits: hits.map((hit) => ({

@@ -149,17 +149,19 @@ test("syncFolders 支持 AbortSignal 中途取消且保留原有索引完整", a
   assert.equal(store.stats().noteFiles, 1);
 });
 
-test("按当前 model+dim 在 SQL 过滤候选且云端默认阈值 0.62 生效；testSearch 返回 Top3 与阈值判定", async () => {
+test("按当前 model+dim 在 SQL 过滤候选且高中低三档阈值（0.78 / 0.72 / 0.62）生效；testSearch 返回 Top3 与阈值判定", async () => {
   const vault = join(dir, "vault-mixed");
   mkdirSync(vault, { recursive: true });
+  writeFileSync(join(vault, "strong.md"), "# 端侧强相关\n\n功耗与显存上限是端侧音频采样链路的核心工程约束。");
   writeFileSync(join(vault, "arch.md"), "# 端侧音频架构\n\n功耗与内存占用是端侧音频采样链路的首要工程约束。");
   writeFileSync(join(vault, "other.md"), "# 采购清单\n\n本周采购咖啡豆、过滤纸和手冲壶温度计，顺便核对物流单号。");
 
   // 先用本地模型索引，制造 local-hash-v1 历史片段
   await store.syncFolders([vault], { embedder });
 
-  // 再单独追加云端模型向量：[1, 0, 0, 0] vs [0.68, 0.7332, 0, 0] 余弦相似度约为 0.68（大于 0.62、小于旧的 0.78）
+  // 云端对比样本：strong=0.75（仅 medium/low 命中）、arch=0.68（仅 low 命中）、other=0.20
   const cloudDocs = {
+    strong: [0.75, Math.sqrt(1 - 0.75 * 0.75), 0, 0],
     arch: [0.68, Math.sqrt(1 - 0.68 * 0.68), 0, 0],
     other: [0.2, Math.sqrt(1 - 0.2 * 0.2), 0, 0],
   };
@@ -170,7 +172,11 @@ test("按当前 model+dim 在 SQL 过滤候选且云端默认阈值 0.62 生效�
       if (text.includes("端侧") && text.includes("测试检索")) {
         return { model: "Qwen/Qwen3-Embedding-0.6B", vec: new Float32Array([1, 0, 0, 0]), isLocal: false };
       }
-      const vec = text.includes("端侧音频") ? cloudDocs.arch : cloudDocs.other;
+      const vec = text.includes("端侧强相关")
+        ? cloudDocs.strong
+        : text.includes("端侧音频")
+          ? cloudDocs.arch
+          : cloudDocs.other;
       return { model: "Qwen/Qwen3-Embedding-0.6B", vec: new Float32Array(vec), isLocal: false };
     },
     async embedBatch(texts) {
@@ -187,27 +193,52 @@ test("按当前 model+dim 在 SQL 过滤候选且云端默认阈值 0.62 生效�
     embedder,
   });
 
-  const hits = await store.search({
-    text: "测试检索一下端侧音频架构相关的历史笔记与功耗约束，看看这次能不能达到触发阈值",
+  const queryText = "测试检索一下端侧音频架构相关的历史笔记与功耗约束，看看不同严格度下的触发结果";
+  const highHits = await store.search({
+    text: queryText,
     duration: 28,
+    thresholdLevel: "high",
     embedder: cloudEmbedder,
   });
-  assert.equal(hits.length, 1);
-  assert.equal(hits[0].title, "arch.md");
-  assert.ok(hits[0].score >= 0.62 && hits[0].score < 0.78);
+  assert.equal(highHits.length, 0);
 
-  const probe = await store.testSearch({
-    text: "测试检索一下端侧音频架构",
+  const medHits = await store.search({
+    text: queryText,
+    duration: 28,
+    thresholdLevel: "medium",
     embedder: cloudEmbedder,
   });
-  assert.equal(probe.ok, true);
-  assert.equal(probe.model, "Qwen/Qwen3-Embedding-0.6B");
-  assert.equal(probe.dim, 4);
-  assert.equal(probe.threshold, 0.62);
-  assert.equal(probe.scanned, 2);
-  assert.equal(probe.hits.length, 2);
-  assert.equal(probe.hits[0].title, "arch.md");
-  assert.equal(probe.hits[0].aboveThreshold, true);
-  assert.equal(probe.hits[1].title, "other.md");
-  assert.equal(probe.hits[1].aboveThreshold, false);
+  assert.deepEqual(
+    medHits.map((h) => h.title),
+    ["strong.md"],
+  );
+
+  const lowHits = await store.search({
+    text: queryText,
+    duration: 28,
+    thresholdLevel: "low",
+    embedder: cloudEmbedder,
+  });
+  assert.deepEqual(
+    lowHits.map((h) => h.title),
+    ["strong.md", "arch.md"],
+  );
+
+  const probeMed = await store.testSearch({
+    text: "测试检索一下端侧音频架构",
+    thresholdLevel: "medium",
+    embedder: cloudEmbedder,
+  });
+  assert.equal(probeMed.ok, true);
+  assert.equal(probeMed.model, "Qwen/Qwen3-Embedding-0.6B");
+  assert.equal(probeMed.dim, 4);
+  assert.equal(probeMed.threshold, 0.72);
+  assert.equal(probeMed.scanned, 3);
+  assert.equal(probeMed.hits.length, 3);
+  assert.equal(probeMed.hits[0].title, "strong.md");
+  assert.equal(probeMed.hits[0].aboveThreshold, true);
+  assert.equal(probeMed.hits[1].title, "arch.md");
+  assert.equal(probeMed.hits[1].aboveThreshold, false);
+  assert.equal(probeMed.hits[2].title, "other.md");
+  assert.equal(probeMed.hits[2].aboveThreshold, false);
 });

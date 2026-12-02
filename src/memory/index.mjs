@@ -18,4 +18,12 @@ export {
   testCloudEmbedding,
 } from "./embedder.mjs";
 export { chunkMarkdown, IGNORED_DIRS, scanMarkdownFolder, scanMarkdownFolderAsync } from "./markdown.mjs";
-export { openMemoryStore } from "./store.mjs";
+export {
+  DEFAULT_CLOUD_THRESHOLD,
+  DEFAULT_LOCAL_THRESHOLD,
+  DEFAULT_MEMORY_THRESHOLD,
+  MEMORY_THRESHOLD_VALUES,
+  MEMORY_THRESHOLDS,
+  openMemoryStore,
+  thresholdFor,
+} from "./store.mjs";

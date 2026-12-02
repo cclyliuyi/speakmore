@@ -107,6 +107,7 @@ contextBridge.exposeInMainWorld("speakmore", {
   setAutoLearn: (on) => ipcRenderer.invoke("setup:set-auto-learn", on),
   // 跨时间语义共振：开关、笔记文件夹只读授权与索引管理
   setMemoryResurfacing: (on) => ipcRenderer.invoke("setup:set-memory-resurfacing", on),
+  setMemoryThreshold: (level) => ipcRenderer.invoke("setup:set-memory-threshold", level),
   addMemoryFolder: () => ipcRenderer.invoke("memory:add-folder"),
   removeMemoryFolder: (folder) => ipcRenderer.invoke("memory:remove-folder", folder),
   rescanMemory: () => ipcRenderer.invoke("memory:rescan"),

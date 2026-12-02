@@ -387,6 +387,7 @@ export default {
       "memoryEmbedMode": "語義共振向量化方式：local 為本機零依賴離線輕量模型，api 為 OpenAI 相容 /embeddings 介面",
       "memoryEmbedUrl": "雲端 Embedding 服務的基礎地址（相容 OpenAI /embeddings），如 https://api.siliconflow.cn/v1",
       "memoryEmbedModel": "雲端 Embedding 模型名稱，如 BAAI/bge-m3 或 text-embedding-3-small",
+      "memoryThreshold": "跨時間語義共振匹配嚴格度：high 高（強相關才提醒）、medium 中（推薦）、low 低（寬鬆，沾邊即提醒）",
       "dockIcon": "Mac 的程式塢裡顯示不顯示 SpeakMore：on 顯示，off 只待在選單欄",
       "translate": {
         "to": "語音翻譯譯成什麼：一種或幾種語言（en、ja，逗號隔開），第一種是預設，懸浮條上能臨時換成別的幾種"
@@ -464,6 +465,11 @@ export default {
   "memoryEmbedModes": {
     "local": "本機離線輕量模型（零下載、零視訊記憶體）",
     "api": "雲端 Embedding API（OpenAI 相容）"
+  },
+  "memoryThresholds": {
+    "high": "高（嚴格 · 僅強相關）",
+    "medium": "中（推薦）",
+    "low": "低（寬鬆 · 沾邊即提醒）"
   },
   "outputScripts": {
     "simplified": "簡體",
@@ -1227,6 +1233,8 @@ export default {
       "embedSaved": "已儲存 Embedding 配置，正在後臺用當前模型重建索引",
       "embedTestOk": "連通成功：{model}（向量維度 {dim}，耗時 {ms} ms）",
       "embedTestFailed": "連通失敗：{reason}",
+      "threshold": "匹配嚴格度",
+      "thresholdDesc": "當前檔位自動提醒閾值：雲端 ≥ {cloud}% · 本機離線 ≥ {local}%（高更精準少打擾，低更容易觸發）",
       "testQueryLabel": "測試檢索",
       "testQueryPlaceholder": "輸入一句想法或關鍵詞，驗證能否命中歷史語音與筆記…",
       "testQueryRun": "測試檢索",

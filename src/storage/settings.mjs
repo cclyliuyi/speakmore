@@ -44,6 +44,8 @@ export const ACCELERATIONS = Object.freeze(["auto", "cpu"]);
 export const LOCAL_MODEL_MEMORY = Object.freeze(["resident", "1m", "5m", "10m", "30m"]);
 /** 显示不显示的开关：on 显示，off 不显示 */
 export const SHOWN = Object.freeze(["on", "off"]);
+/** 跨时间语义共振匹配严格度档位：high 严格（强相关才触发）、medium 推荐、low 宽松 */
+export const MEMORY_THRESHOLDS = Object.freeze(["high", "medium", "low"]);
 const THINKING_LEVELS = findProvider("gemini").thinkingLevels;
 /** 语音翻译最多列几种目标语言：悬浮条上的语言选单一种一行，再多放不下，也挑不过来 */
 export const MAX_TRANSLATE_TARGETS = 6;
@@ -335,6 +337,18 @@ export const SETTINGS = {
     default: "",
     choices: null,
     parse: (value) => value.trim(),
+  },
+  // 语义共振匹配严格度：high 严格（强相关才触发）、medium 推荐、low 宽松
+  memoryThreshold: {
+    env: "SPEAKMORE_MEMORY_THRESHOLD",
+    default: "medium",
+    choices: MEMORY_THRESHOLDS,
+    parse(value) {
+      const id = value.trim().toLowerCase();
+      if (!MEMORY_THRESHOLDS.includes(id)) throw oneOf(MEMORY_THRESHOLDS);
+      return id;
+    },
+    label: (value) => msg(`memoryThresholds.${value}`),
   },
   // Mac 的程序坞里显示不显示：显示时和别的应用一样，有启动动画、运行中的小点，⌘Tab 切得过去；关掉就只待在菜单栏。
   // 别的系统没有程序坞，这项不起作用
