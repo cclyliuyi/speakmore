@@ -1298,6 +1298,7 @@ async function main() {
     complete: compareViaModel,
     getEmbedder: getMemoryEmbedder,
     onProgress: () => setupChanged(),
+    watchFolders: !e2e,
     log,
   });
 
@@ -1892,9 +1893,12 @@ async function main() {
     saveSetting(PATHS.settingsFile, "memoryResurfacing", wanted ? "on" : "off");
     const value = currentMemoryResurfacingSetting();
     if (!value) {
+      memory.cancelSync();
+      memory.refreshAutoSync();
       memory.close("disabled");
       tellBar("memory:resonance", null);
     } else if (!e2e) {
+      memory.refreshAutoSync();
       memory
         .syncAll()
         .catch((error) => log.warn("memory_enable_sync_failed", { error: String(error?.message ?? error) }));
@@ -1916,7 +1920,7 @@ async function main() {
     setupChanged();
     if (!e2e && currentMemoryResurfacingSetting()) {
       memory
-        .syncAll()
+        .syncAll({ restart: true })
         .catch((error) => log.warn("memory_embed_resync_failed", { error: String(error?.message ?? error) }));
     }
     return { ok: true };
@@ -1942,8 +1946,9 @@ async function main() {
     const current = currentMemoryFolders();
     const next = [...new Set([...current, ...picked.filePaths])];
     saveSetting(PATHS.settingsFile, "memoryFolders", JSON.stringify(next));
+    memory.refreshAutoSync();
     memory
-      .scheduleSync({ includeHistory: false })
+      .scheduleSync({ includeHistory: false, restart: true })
       .catch((error) => log.warn("memory_folder_sync_failed", { error: String(error?.message ?? error) }));
     setupChanged();
     return { started: true };
@@ -1951,15 +1956,16 @@ async function main() {
   handle("memory:remove-folder", (_event, folder) => {
     const next = currentMemoryFolders().filter((item) => item !== folder);
     saveSetting(PATHS.settingsFile, "memoryFolders", JSON.stringify(next));
+    memory.refreshAutoSync();
     memory
-      .scheduleSync({ includeHistory: false })
+      .scheduleSync({ includeHistory: false, restart: true })
       .catch((error) => log.warn("memory_remove_sync_failed", { error: String(error?.message ?? error) }));
     setupChanged();
     return { started: true };
   });
   handle("memory:rescan", () => {
     memory
-      .scheduleSync({ includeHistory: true })
+      .scheduleSync({ includeHistory: true, restart: true })
       .catch((error) => log.warn("memory_rescan_failed", { error: String(error?.message ?? error) }));
     setupChanged();
     return { started: true };

@@ -1,7 +1,10 @@
+import { watch } from "node:fs";
+import { extname } from "node:path";
 import {
   compareResonance,
   createEmbedder,
   formatRelativeAge,
+  IGNORED_DIRS,
   openMemoryStore,
   summarizeCapsule,
 } from "../../memory/index.mjs";
@@ -34,6 +37,9 @@ export function createMemoryController({
   complete = null,
   getEmbedder = null,
   onProgress = null,
+  watchFolders = false,
+  watchDebounceMs = 8000,
+  autoSyncIntervalMs = 15 * 60 * 1000,
   log = {},
 }) {
   const store = openMemoryStore(dbFile);
@@ -45,11 +51,15 @@ export function createMemoryController({
   let closed = false;
 
   let syncRun = null;
+  let syncAbort = null;
   let queuedSync = null;
   let lastNotifyAt = 0;
   let syncStatus = {
     running: false,
     phase: "idle",
+    model: null,
+    isLocal: true,
+    error: null,
     totalFiles: 0,
     processedFiles: 0,
     updatedFiles: 0,
@@ -79,6 +89,36 @@ export function createMemoryController({
     };
   };
 
+  const watchers = new Map();
+  let watchTimer = null;
+  let pollTimer = null;
+
+  function shouldTriggerForFile(filename) {
+    if (!filename) return true;
+    const normalized = String(filename).replaceAll("\\", "/");
+    for (const seg of normalized.split("/")) {
+      if (!seg) continue;
+      if (seg.startsWith(".") || IGNORED_DIRS.has(seg)) return false;
+    }
+    const ext = extname(normalized).toLowerCase();
+    return ext === "" || ext === ".md" || ext === ".markdown";
+  }
+
+  function stopAutoSync() {
+    clearTimeout(watchTimer);
+    watchTimer = null;
+    clearInterval(pollTimer);
+    pollTimer = null;
+    for (const watcher of watchers.values()) {
+      try {
+        watcher.close();
+      } catch {
+        // 关闭旧监听器时忽略已关闭错误
+      }
+    }
+    watchers.clear();
+  }
+
   function close(reason = "close") {
     compareAbort?.abort();
     compareAbort = null;
@@ -89,16 +129,22 @@ export function createMemoryController({
     }
   }
 
-  return {
+  const controller = {
     get open() {
       return card.isOpen;
     },
 
     async runSync({ includeHistory = true } = {}) {
       if (closed) return { scannedFiles: 0, updatedFiles: 0, indexedChunks: 0 };
+      const embedder = currentEmbedder();
+      const abort = new AbortController();
+      syncAbort = abort;
       syncStatus = {
         running: true,
         phase: "scanning",
+        model: embedder.model,
+        isLocal: Boolean(embedder.isLocal),
+        error: null,
         totalFiles: 0,
         processedFiles: 0,
         updatedFiles: 0,
@@ -107,52 +153,95 @@ export function createMemoryController({
       };
       emitProgress(true);
       try {
-        const embedder = currentEmbedder();
         if (includeHistory) {
-          await store.syncHistory(readHistory(), { embedder });
+          const histRes = await store.syncHistory(readHistory(), { embedder, signal: abort.signal });
+          if (histRes?.aborted || abort.signal.aborted) {
+            if (!queuedSync) {
+              syncStatus = { ...syncStatus, running: false, phase: "idle", error: null };
+              emitProgress(true);
+            }
+            return { scannedFiles: 0, updatedFiles: 0, indexedChunks: 0, aborted: true };
+          }
         }
         const result = await store.syncFolders(folders(), {
           embedder,
+          signal: abort.signal,
           onProgress: (progress) => {
+            if (abort.signal.aborted) return;
             syncStatus = { ...syncStatus, running: true, ...progress };
             emitProgress(false);
           },
         });
+        if (result?.aborted || abort.signal.aborted) {
+          if (!queuedSync) {
+            syncStatus = { ...syncStatus, running: false, phase: "idle", error: null };
+            emitProgress(true);
+          }
+          return {
+            scannedFiles: result.scannedFiles,
+            updatedFiles: result.updatedFiles,
+            indexedChunks: result.indexedChunks,
+            aborted: true,
+          };
+        }
+        const completed = { ...result, model: embedder.model, isLocal: Boolean(embedder.isLocal) };
         syncStatus = {
           running: false,
           phase: "idle",
+          model: embedder.model,
+          isLocal: Boolean(embedder.isLocal),
+          error: null,
           totalFiles: result.scannedFiles,
           processedFiles: result.scannedFiles,
           updatedFiles: result.updatedFiles,
           indexedChunks: result.indexedChunks,
-          lastCompleted: result,
+          lastCompleted: completed,
         };
         emitProgress(true);
-        return result;
+        return completed;
       } catch (error) {
-        syncStatus = { ...syncStatus, running: false, phase: "idle" };
+        if (abort.signal.aborted || error?.name === "AbortError") {
+          if (!queuedSync) {
+            syncStatus = { ...syncStatus, running: false, phase: "idle", error: null };
+            emitProgress(true);
+          }
+          return { scannedFiles: 0, updatedFiles: 0, indexedChunks: 0, aborted: true };
+        }
+        const reason = String(error?.message ?? error);
+        log.warn?.("memory_sync_failed", { model: embedder.model, error: reason });
+        syncStatus = {
+          ...syncStatus,
+          running: false,
+          phase: "error",
+          model: embedder.model,
+          isLocal: Boolean(embedder.isLocal),
+          error: reason,
+        };
         emitProgress(true);
-        throw error;
+        return { scannedFiles: 0, updatedFiles: 0, indexedChunks: 0, error: reason };
+      } finally {
+        if (syncAbort === abort) syncAbort = null;
       }
     },
 
     /** 后台全量增量同步历史语音与授权笔记文件夹 */
-    async syncAll() {
-      return this.scheduleSync({ includeHistory: true });
+    async syncAll({ restart = false } = {}) {
+      return this.scheduleSync({ includeHistory: true, restart });
     },
 
     /** 重新扫描已授权的笔记文件夹 */
-    async rescanFolders() {
-      return this.scheduleSync({ includeHistory: false });
+    async rescanFolders({ restart = false } = {}) {
+      return this.scheduleSync({ includeHistory: false, restart });
     },
 
     /**
-     * 后台单飞排队执行同步：已有任务在跑时合并下一次请求，立即返回 Promise 供后台等待而不阻塞界面。
+     * 后台单飞排队执行同步：已有任务在跑时合并下一次请求；restart=true 时立刻中止旧任务并用最新配置重跑。
      */
-    scheduleSync({ includeHistory = true } = {}) {
+    scheduleSync({ includeHistory = true, restart = false } = {}) {
       if (closed) return Promise.resolve({ scannedFiles: 0, updatedFiles: 0, indexedChunks: 0 });
       if (syncRun) {
         queuedSync = { includeHistory: Boolean(queuedSync?.includeHistory || includeHistory) };
+        if (restart) syncAbort?.abort();
         return syncRun;
       }
       syncRun = (async () => {
@@ -168,6 +257,16 @@ export function createMemoryController({
         syncRun = null;
       });
       return syncRun;
+    },
+
+    /** 中止当前与排队中的后台同步 */
+    cancelSync() {
+      queuedSync = null;
+      syncAbort?.abort();
+      if (!syncRun) {
+        syncStatus = { ...syncStatus, running: false, phase: "idle", error: null };
+        emitProgress(true);
+      }
     },
 
     syncState() {
@@ -288,14 +387,82 @@ export function createMemoryController({
     },
 
     clear() {
+      this.cancelSync();
       close("cleared");
       store.clear();
     },
 
+    /** 同步或停止授权目录的实时文件监听与定期增量扫描兜底 */
+    refreshAutoSync() {
+      if (!watchFolders || closed || !isEnabled()) {
+        stopAutoSync();
+        return;
+      }
+      if (!pollTimer && autoSyncIntervalMs > 0) {
+        pollTimer = setInterval(() => {
+          if (!closed && isEnabled() && !syncStatus.running && folders().length > 0) {
+            controller
+              .scheduleSync({ includeHistory: false })
+              .catch((error) => log.warn?.("memory_auto_poll_failed", { error: String(error?.message ?? error) }));
+          }
+        }, autoSyncIntervalMs);
+        pollTimer.unref?.();
+      }
+
+      const wanted = new Set(folders());
+      for (const [folder, watcher] of watchers.entries()) {
+        if (!wanted.has(folder)) {
+          try {
+            watcher.close();
+          } catch {
+            // 忽略关闭异常
+          }
+          watchers.delete(folder);
+        }
+      }
+
+      for (const folder of wanted) {
+        if (watchers.has(folder)) continue;
+        try {
+          const watcher = watch(folder, { recursive: true }, (_event, filename) => {
+            if (!shouldTriggerForFile(filename)) return;
+            clearTimeout(watchTimer);
+            watchTimer = setTimeout(() => {
+              watchTimer = null;
+              if (!closed && isEnabled()) {
+                controller
+                  .scheduleSync({ includeHistory: false })
+                  .catch((error) => log.warn?.("memory_watch_sync_failed", { error: String(error?.message ?? error) }));
+              }
+            }, watchDebounceMs);
+            watchTimer.unref?.();
+          });
+          watcher.on("error", (error) => {
+            log.warn?.("memory_folder_watch_error", { folder, error: String(error?.message ?? error) });
+            try {
+              watcher.close();
+            } catch {
+              // 忽略关闭异常
+            }
+            watchers.delete(folder);
+          });
+          watchers.set(folder, watcher);
+        } catch (error) {
+          // 若平台/目录不支持递归监听，退化为定时增量扫描兜底
+          log.warn?.("memory_folder_watch_failed", { folder, error: String(error?.message ?? error) });
+        }
+      }
+    },
+
     dispose() {
       closed = true;
+      stopAutoSync();
+      controller.cancelSync();
       close("quit");
       store.close();
     },
   };
+
+  if (watchFolders && isEnabled()) controller.refreshAutoSync();
+  return controller;
 }

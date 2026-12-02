@@ -222,27 +222,63 @@ export function createSettings({ refresh }) {
     }
   }
 
+  function formatEmbedEngine(model, isLocal) {
+    if (isLocal || !model || model === "local-hash-v1") return t("preferences.memory.engineLocal");
+    return t("preferences.memory.engineCloud", { model });
+  }
+
   function renderMemory(memory, enabled) {
     $("memory-config-panel").hidden = !enabled;
     if (!memory) return;
-    $("memory-stats").textContent = t("preferences.memory.stats", {
+    const baseStats = t("preferences.memory.stats", {
       dictations: memory.stats?.dictations ?? 0,
       files: memory.stats?.noteFiles ?? 0,
       chunks: memory.stats?.noteChunks ?? 0,
     });
+    const indexedModels = memory.stats?.models ?? [];
+    const primaryModel = indexedModels[0]?.model;
+    const statsSuffix =
+      indexedModels.length === 0
+        ? ""
+        : indexedModels.length === 1
+          ? t("preferences.memory.statsModel", {
+              engine: formatEmbedEngine(primaryModel, primaryModel === "local-hash-v1"),
+            })
+          : t("preferences.memory.statsMixed", {
+              engine: formatEmbedEngine(primaryModel, primaryModel === "local-hash-v1"),
+            });
+    $("memory-stats").textContent = `${baseStats}${statsSuffix}`;
+
     const sync = memory.sync ?? {};
+    const engineLabel = formatEmbedEngine(sync.model, sync.isLocal);
     if (sync.running) {
       wasSyncRunning = true;
       const note =
         sync.phase === "scanning" || !sync.totalFiles
-          ? t("preferences.memory.syncScanning")
-          : t("preferences.memory.syncProgress", { processed: sync.processedFiles, total: sync.totalFiles });
+          ? t("preferences.memory.syncScanning", { engine: engineLabel })
+          : t("preferences.memory.syncProgress", {
+              engine: engineLabel,
+              processed: sync.processedFiles,
+              total: sync.totalFiles,
+            });
       showNote("memory-note", note);
-    } else if (wasSyncRunning) {
+    } else if (sync.phase === "error" && sync.error) {
       wasSyncRunning = false;
       showNote(
         "memory-note",
+        t("preferences.memory.syncError", { engine: engineLabel, reason: sync.error }),
+        "problem",
+      );
+    } else if (wasSyncRunning) {
+      wasSyncRunning = false;
+      const completedEngine = formatEmbedEngine(
+        sync.lastCompleted?.model ?? sync.model,
+        sync.lastCompleted?.isLocal ?? sync.isLocal,
+      );
+      showNote(
+        "memory-note",
         t("preferences.memory.scanned", {
+          engine: completedEngine,
           files: sync.lastCompleted?.scannedFiles ?? memory.stats?.noteFiles ?? 0,
           updated: sync.lastCompleted?.updatedFiles ?? 0,
         }),

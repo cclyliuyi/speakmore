@@ -102,7 +102,11 @@ export function scanMarkdownFolder(folderPath, { maxFileBytes = 512 * 1024 } = {
  * @param {string} folderPath
  * @param {{ maxFileBytes?: number, yieldEvery?: number }} [options]
  */
-export async function scanMarkdownFolderAsync(folderPath, { maxFileBytes = 512 * 1024, yieldEvery = 4 } = {}) {
+export async function scanMarkdownFolderAsync(
+  folderPath,
+  { maxFileBytes = 512 * 1024, yieldEvery = 4, signal = null } = {},
+) {
+  if (signal?.aborted) return [];
   const root = resolve(folderPath);
   let rootStat;
   try {
@@ -116,6 +120,7 @@ export async function scanMarkdownFolderAsync(folderPath, { maxFileBytes = 512 *
   let seen = 0;
 
   const visit = async (dir) => {
+    if (signal?.aborted) return;
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
@@ -123,6 +128,7 @@ export async function scanMarkdownFolderAsync(folderPath, { maxFileBytes = 512 *
       return;
     }
     for (const entry of entries) {
+      if (signal?.aborted) return;
       if (entry.isSymbolicLink()) continue;
       const fullPath = join(dir, entry.name);
       if (entry.isDirectory()) {

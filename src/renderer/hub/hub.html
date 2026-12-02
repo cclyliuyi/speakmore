@@ -510,12 +510,12 @@
             <div class="setting memory-block" id="memory-folders-block">
               <div class="setting-text">
                 <p class="setting-title" data-i18n="preferences.memory.title">Authorized note folders</p>
-                <p class="setting-desc" data-i18n="preferences.memory.safetyNote">Strictly read-only scan of Markdown (.md / .markdown) files. Your note folders are never written to or modified; index lives solely in SpeakMore's data directory (memory.db).</p>
+                <p class="setting-desc" data-i18n="preferences.memory.safetyNote">Strictly read-only scan of Markdown (.md / .markdown) files. Your note folders are never written to or modified; index lives solely in SpeakMore's data directory (memory.db). New or edited notes are incrementally indexed automatically (live watch + 15-min fallback).</p>
                 <p class="setting-desc" id="memory-stats"></p>
                 <ul class="memory-folders" id="memory-folders"></ul>
                 <div class="memory-actions">
                   <button type="button" class="button small" id="memory-add-folder" data-i18n="preferences.memory.addFolder">Authorize folder…</button>
-                  <button type="button" class="button small" id="memory-rescan" data-i18n="preferences.memory.rescan">Rescan</button>
+                  <button type="button" class="button small" id="memory-rescan" data-i18n="preferences.memory.rescan">Rebuild index</button>
                   <button type="button" class="button small" id="memory-clear" data-i18n="preferences.memory.clear">Clear index</button>
                 </div>
                 <p class="setting-note" id="memory-note" role="status" hidden></p>

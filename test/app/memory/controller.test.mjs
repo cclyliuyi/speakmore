@@ -121,3 +121,111 @@ test("scheduleSync 后台单飞队列并发合并与实时进度上报", async (
   assert.equal(progressEvents.at(-1).running, false);
   assert.equal(controller.syncState().running, false);
 });
+
+test("切换模型 restart=true 立刻中止旧同步并改用新模型；云端报错时显式进入 error 状态", async () => {
+  const vault = join(dir, "vault-restart");
+  mkdirSync(vault, { recursive: true });
+  for (let i = 0; i < 4; i++) {
+    writeFileSync(join(vault, `m-${i}.md`), `# 标题 ${i}\n\n验证切换向量模型后立刻中止旧任务并用新模型建索引 ${i}。`);
+  }
+
+  let current = {
+    model: "old-bad-model",
+    isLocal: false,
+    async embed() {
+      return { model: "old-bad-model", vec: new Float32Array([1, 0]), isLocal: false };
+    },
+    async embedBatch(texts, opts) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      if (opts?.signal?.aborted) {
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        throw err;
+      }
+      return texts.map(() => ({ model: "old-bad-model", vec: new Float32Array([1, 0]), isLocal: false }));
+    },
+  };
+
+  controller = createMemoryController({
+    dbFile: join(dir, "data", "memory.db"),
+    isEnabled: () => true,
+    folders: () => [vault],
+    readHistory: () => [],
+    pushCapsule: () => {},
+    card: { isOpen: false, show() {}, update() {}, hide() {} },
+    paste: async () => ({ ok: true }),
+    copy: () => {},
+    getEmbedder: () => current,
+  });
+
+  const firstRun = controller.scheduleSync({ includeHistory: false });
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  current = {
+    model: "Qwen/Qwen3-Embedding-0.6B",
+    isLocal: false,
+    async embed() {
+      return { model: "Qwen/Qwen3-Embedding-0.6B", vec: new Float32Array([0, 1]), isLocal: false };
+    },
+    async embedBatch(texts) {
+      return texts.map(() => ({ model: "Qwen/Qwen3-Embedding-0.6B", vec: new Float32Array([0, 1]), isLocal: false }));
+    },
+  };
+  const restarted = await controller.scheduleSync({ includeHistory: true, restart: true });
+  await firstRun;
+
+  assert.equal(restarted.model, "Qwen/Qwen3-Embedding-0.6B");
+  assert.equal(controller.syncState().phase, "idle");
+  assert.equal(controller.syncState().lastCompleted.model, "Qwen/Qwen3-Embedding-0.6B");
+  assert.deepEqual(controller.stats().models, [{ model: "Qwen/Qwen3-Embedding-0.6B", dim: 2, chunks: 4 }]);
+
+  // 云端 400 错误应显式停下并记录到 syncState().error，而不是静默吞错
+  writeFileSync(join(vault, "m-new.md"), "# 新增\n\n触发云端模型错误检测的一段长笔记正文内容。");
+  current = {
+    model: "bad-model",
+    isLocal: false,
+    async embed() {
+      return { model: "bad-model", vec: new Float32Array([1, 0]), isLocal: false };
+    },
+    async embedBatch() {
+      const err = new Error("HTTP 400：Model does not exist.");
+      err.status = 400;
+      throw err;
+    },
+  };
+  await controller.scheduleSync({ includeHistory: false, restart: true });
+  const state = controller.syncState();
+  assert.equal(state.running, false);
+  assert.equal(state.phase, "error");
+  assert.equal(state.model, "bad-model");
+  assert.match(state.error, /HTTP 400/);
+});
+
+test("watchFolders 开启后新增笔记无需手动扫描即可自动增量建索引", async () => {
+  const vault = join(dir, "vault-watch");
+  mkdirSync(vault, { recursive: true });
+  writeFileSync(join(vault, "init.md"), "# 初始\n\n初始已经存在的本地笔记内容段落足够长。");
+
+  controller = createMemoryController({
+    dbFile: join(dir, "data", "memory.db"),
+    isEnabled: () => true,
+    folders: () => [vault],
+    readHistory: () => [],
+    pushCapsule: () => {},
+    card: { isOpen: false, show() {}, update() {}, hide() {} },
+    paste: async () => ({ ok: true }),
+    copy: () => {},
+    watchFolders: true,
+    watchDebounceMs: 100,
+    autoSyncIntervalMs: 0,
+  });
+
+  await controller.syncAll();
+  assert.equal(controller.stats().noteFiles, 1);
+
+  writeFileSync(join(vault, "added-later.md"), "# 后来新增\n\n这是一篇稍后新建进文件夹里的笔记，应当自动增量索引。");
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline && controller.stats().noteFiles < 2) {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+  assert.equal(controller.stats().noteFiles, 2);
+});

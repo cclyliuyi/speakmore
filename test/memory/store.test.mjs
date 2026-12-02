@@ -110,6 +110,7 @@ test("syncFolders 增量索引授权笔记目录、清理已删除文件与移�
   });
   const switched = await store.syncFolders([vault], { embedder: cloudEmbedder });
   assert.equal(switched.updatedFiles, 2);
+  assert.deepEqual(store.stats().models, [{ model: "BAAI/bge-m3", dim: 4, chunks: 2 }]);
 
   // 从磁盘删除 b.md 后同步，索引跟着清理
   rmSync(noteB);
@@ -120,4 +121,30 @@ test("syncFolders 增量索引授权笔记目录、清理已删除文件与移�
   store.clear();
   assert.equal(store.stats().noteChunks, 0);
   assert.equal(store.stats().noteFiles, 0);
+});
+
+test("syncFolders 支持 AbortSignal 中途取消且保留原有索引完整", async () => {
+  const vault = join(dir, "vault-abort");
+  mkdirSync(vault, { recursive: true });
+  for (let i = 0; i < 4; i++) {
+    writeFileSync(join(vault, `f-${i}.md`), `# 笔记 ${i}\n\n这是一段用于验证可中止同步的长文本内容 ${i}。`);
+  }
+  const ac = new AbortController();
+  let calls = 0;
+  const slowEmbedder = {
+    model: "slow-cloud",
+    isLocal: false,
+    async embed(t) {
+      return { model: "slow-cloud", vec: embedder.embed(t), isLocal: false };
+    },
+    async embedBatch(texts) {
+      calls++;
+      if (calls === 2) ac.abort();
+      return texts.map(() => ({ model: "slow-cloud", vec: new Float32Array([1, 0, 0, 0]), isLocal: false }));
+    },
+  };
+  const res = await store.syncFolders([vault], { embedder: slowEmbedder, signal: ac.signal });
+  assert.equal(res.aborted, true);
+  assert.equal(calls, 2);
+  assert.equal(store.stats().noteFiles, 1);
 });

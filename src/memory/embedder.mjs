@@ -3,6 +3,7 @@
 
 export const LOCAL_EMBED_MODEL = "local-hash-v1";
 export const LOCAL_EMBED_DIM = 512;
+export const CLOUD_EMBED_BATCH_SIZE = 16;
 
 const EN_STOPWORDS = new Set([
   "the",
@@ -287,7 +288,9 @@ async function postEmbeddings({
   }
   if (!response.ok) {
     const detail = payload?.error?.message || payload?.message || payload?.detail || "";
-    throw new Error(detail ? `HTTP ${response.status}：${detail}` : `HTTP ${response.status}`);
+    const error = new Error(detail ? `HTTP ${response.status}：${detail}` : `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
   }
   const list = payload?.data;
   if (!Array.isArray(list) || list.length === 0) throw new Error("embeddings 响应缺少 data");
@@ -301,6 +304,11 @@ function redactKey(message, apiKey) {
   const raw = String(message ?? "未知错误");
   return apiKey ? raw.replaceAll(apiKey, "***") : raw;
 }
+
+const isAbortError = (error, signal) => Boolean(signal?.aborted || error?.name === "AbortError");
+
+const abortError = (signal) =>
+  signal?.reason instanceof Error ? signal.reason : Object.assign(new Error("Aborted"), { name: "AbortError" });
 
 /**
  * 测试云端 Embedding API 连通性，返回向量维度与延迟，绝不在错误里泄露密钥。
@@ -364,6 +372,7 @@ export function createEmbedder({ cloud = null, log = null } = {}) {
     model: cloud.model,
     isLocal: false,
     async embed(text, signal) {
+      if (signal?.aborted) throw abortError(signal);
       try {
         const [vec] = await postEmbeddings({
           baseUrl: cloud.baseUrl,
@@ -376,28 +385,50 @@ export function createEmbedder({ cloud = null, log = null } = {}) {
         });
         return { model: cloud.model, vec, isLocal: false };
       } catch (error) {
+        if (isAbortError(error, signal)) throw error;
         log?.warn?.("memory_cloud_embed_fallback", { error: redactKey(error?.message ?? error, cloud.apiKey) });
         return { model: LOCAL_EMBED_MODEL, vec: localEmbed(text), isLocal: true };
       }
     },
-    async embedBatch(texts, signal) {
+    async embedBatch(texts, signalOrOptions) {
       if (texts.length === 0) return [];
+      const signal =
+        signalOrOptions && typeof signalOrOptions === "object" && "aborted" in signalOrOptions
+          ? signalOrOptions
+          : (signalOrOptions?.signal ?? null);
+      const fallback =
+        signalOrOptions && typeof signalOrOptions === "object" && "fallback" in signalOrOptions
+          ? signalOrOptions.fallback !== false
+          : true;
+      if (signal?.aborted) throw abortError(signal);
+
       try {
-        const vecs = await postEmbeddings({
-          baseUrl: cloud.baseUrl,
-          apiKey: cloud.apiKey,
-          model: cloud.model,
-          input: texts,
-          fetchImpl,
-          timeoutMs,
-          signal,
-        });
-        if (vecs.length !== texts.length) throw new Error("embeddings 数量不匹配");
-        return vecs.map((vec) => ({ model: cloud.model, vec, isLocal: false }));
+        const results = [];
+        for (let i = 0; i < texts.length; i += CLOUD_EMBED_BATCH_SIZE) {
+          if (signal?.aborted) throw abortError(signal);
+          const batch = texts.slice(i, i + CLOUD_EMBED_BATCH_SIZE);
+          const vecs = await postEmbeddings({
+            baseUrl: cloud.baseUrl,
+            apiKey: cloud.apiKey,
+            model: cloud.model,
+            input: batch,
+            fetchImpl,
+            timeoutMs,
+            signal,
+          });
+          if (vecs.length !== batch.length) throw new Error("embeddings 数量不匹配");
+          for (const vec of vecs) results.push({ model: cloud.model, vec, isLocal: false });
+        }
+        return results;
       } catch (error) {
-        log?.warn?.("memory_cloud_embed_batch_fallback", {
-          error: redactKey(error?.message ?? error, cloud.apiKey),
-        });
+        if (isAbortError(error, signal)) throw error;
+        const message = redactKey(error?.message ?? error, cloud.apiKey);
+        if (!fallback) {
+          const wrapped = new Error(message);
+          if (error?.status) wrapped.status = error.status;
+          throw wrapped;
+        }
+        log?.warn?.("memory_cloud_embed_batch_fallback", { error: message });
         return texts.map((text) => ({ model: LOCAL_EMBED_MODEL, vec: localEmbed(text), isLocal: true }));
       }
     },

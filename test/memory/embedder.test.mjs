@@ -106,3 +106,53 @@ test("testCloudEmbedding 返回向量维度与耗时，且出错时不泄露 API
   assert.match(errRes.error, /HTTP 401/);
   assert.ok(!errRes.error.includes("sk-secret-leak"));
 });
+
+test("cloud embedBatch 自动按 16 条分批，且 fallback=false 时显式抛错并保留 status/脱敏密钥", async () => {
+  const batchSizes = [];
+  const embedder = createEmbedder({
+    cloud: {
+      baseUrl: "https://api.example.com/v1",
+      apiKey: "sk-secret-batch",
+      model: "Qwen/Qwen3-Embedding-0.6B",
+      fetch: async (_url, init) => {
+        const { input } = JSON.parse(init.body);
+        batchSizes.push(input.length);
+        return Response.json({
+          data: input.map((_, index) => ({ index, embedding: [index + 1, 0.5] })),
+        });
+      },
+    },
+  });
+
+  const texts = Array.from({ length: 35 }, (_, i) => `文本片段 ${i}`);
+  const vecs = await embedder.embedBatch(texts, { fallback: false });
+  assert.equal(vecs.length, 35);
+  assert.deepEqual(batchSizes, [16, 16, 3]);
+  assert.equal(vecs[0].model, "Qwen/Qwen3-Embedding-0.6B");
+  assert.equal(vecs[0].isLocal, false);
+
+  const strictFail = createEmbedder({
+    cloud: {
+      baseUrl: "https://api.example.com/v1",
+      apiKey: "sk-secret-xyz",
+      model: "missing-model",
+      fetch: async () =>
+        new Response(JSON.stringify({ error: { message: "Model does not exist (sk-secret-xyz)" } }), { status: 400 }),
+    },
+  });
+  await assert.rejects(
+    () => strictFail.embedBatch(["a", "b"], { fallback: false }),
+    (error) => {
+      assert.equal(error.status, 400);
+      assert.match(error.message, /HTTP 400/);
+      assert.ok(!error.message.includes("sk-secret-xyz"));
+      return true;
+    },
+  );
+
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(() => strictFail.embedBatch(["a"], { signal: ac.signal, fallback: true }), {
+    name: "AbortError",
+  });
+});

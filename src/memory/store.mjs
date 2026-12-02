@@ -11,7 +11,40 @@ import { chunkMarkdown, scanMarkdownFolderAsync } from "./markdown.mjs";
 const SCHEMA_VERSION = 1;
 const MIN_INDEX_CHARS = 25;
 const MAX_LOCAL_SCAN_CHUNKS = 8000;
+const FATAL_HTTP_STATUS = new Set([400, 401, 403, 404]);
 const yieldTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function abortError(signal) {
+  return signal?.reason instanceof Error ? signal.reason : Object.assign(new Error("Aborted"), { name: "AbortError" });
+}
+
+function sleepAbortable(ms, signal) {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, ms));
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError(signal));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function embedBatchStrict(embedder, texts, signal) {
+  const options = { signal, fallback: embedder.isLocal !== false };
+  try {
+    return await embedder.embedBatch(texts, options);
+  } catch (error) {
+    if (signal?.aborted || error?.name === "AbortError") throw error;
+    if (FATAL_HTTP_STATUS.has(error?.status) || embedder.isLocal !== false) throw error;
+    await sleepAbortable(600, signal);
+    return await embedder.embedBatch(texts, options);
+  }
+}
 
 function migrate(db) {
   const { user_version: current } = db.prepare("PRAGMA user_version").get();
@@ -162,19 +195,25 @@ export function openMemoryStore(dbFile) {
      * 增量补建历史语音索引（仅补尚未按当前模型建索引的记录）。
      * @param {Array<{ id: string, text: string, createdAt: string }>} entries
      */
-    async syncHistory(entries, { embedder }) {
+    async syncHistory(entries, { embedder, signal = null }) {
       const pending = entries.filter((entry) => {
         const cleaned = String(entry?.text ?? "").trim();
         if (!entry?.id || cleaned.length < MIN_INDEX_CHARS) return false;
         return !hasChunkWithModel.get(`dictate:${entry.id}`, embedder.model);
       });
-      if (pending.length === 0) return { indexed: 0 };
+      if (pending.length === 0) return { indexed: 0, aborted: false };
 
       const batchSize = 8;
       let indexed = 0;
       for (let i = 0; i < pending.length; i += batchSize) {
+        if (signal?.aborted) return { indexed, aborted: true };
         const batch = pending.slice(i, i + batchSize);
-        const embedded = await embedder.embedBatch(batch.map((e) => e.text.trim()));
+        const embedded = await embedBatchStrict(
+          embedder,
+          batch.map((e) => e.text.trim()),
+          signal,
+        );
+        if (signal?.aborted) return { indexed, aborted: true };
         db.exec("BEGIN");
         try {
           for (let j = 0; j < batch.length; j++) {
@@ -202,14 +241,14 @@ export function openMemoryStore(dbFile) {
         }
         await yieldTurn();
       }
-      return { indexed };
+      return { indexed, aborted: false };
     },
 
     /**
-     * 增量只读扫描授权文件夹中的 Markdown 笔记，同步到 memory.db（全程异步让出事件循环）。
+     * 增量只读扫描授权文件夹中的 Markdown 笔记，同步到 memory.db（全程异步让出事件循环，支持中止）。
      * @param {readonly string[]} folders
      */
-    async syncFolders(folders, { embedder, now = () => new Date(), onProgress = null }) {
+    async syncFolders(folders, { embedder, now = () => new Date(), onProgress = null, signal = null }) {
       const wanted = new Set(folders);
       // 清理已经被用户移除授权的文件夹索引
       for (const { folder } of listAllFolders.all()) {
@@ -223,7 +262,13 @@ export function openMemoryStore(dbFile) {
       const scannedByFolder = [];
       let totalFiles = 0;
       for (const folder of wanted) {
-        const files = await scanMarkdownFolderAsync(folder);
+        if (signal?.aborted) {
+          return { scannedFiles: totalFiles, updatedFiles: 0, indexedChunks: 0, aborted: true };
+        }
+        const files = await scanMarkdownFolderAsync(folder, { signal });
+        if (signal?.aborted) {
+          return { scannedFiles: totalFiles, updatedFiles: 0, indexedChunks: 0, aborted: true };
+        }
         scannedByFolder.push({ folder, files });
         totalFiles += files.length;
       }
@@ -238,6 +283,9 @@ export function openMemoryStore(dbFile) {
         const seenPaths = new Set();
 
         for (const file of files) {
+          if (signal?.aborted) {
+            return { scannedFiles: totalFiles, updatedFiles, indexedChunks, aborted: true };
+          }
           seenPaths.add(file.filePath);
           const prev = existingMap.get(file.filePath);
           const unchanged = prev && prev.sha256 === file.sha256 && prev.size === file.size;
@@ -254,43 +302,52 @@ export function openMemoryStore(dbFile) {
           }
 
           const chunks = chunkMarkdown({ title: file.title, content: file.content });
-          deleteBySourceId.run("markdown", file.filePath);
-          if (chunks.length > 0) {
-            const embedded = await embedder.embedBatch(chunks.map((c) => `${file.title}\n${c.content}`));
-            db.exec("BEGIN");
-            try {
-              for (let idx = 0; idx < chunks.length; idx++) {
-                const chunk = chunks[idx];
-                const { model, vec } = embedded[idx];
-                upsertChunk.run({
-                  id: `md:${hashText(file.filePath)}:${idx}`,
-                  source: "markdown",
-                  sourceId: file.filePath,
-                  folder,
-                  title: file.relativePath,
-                  heading: chunk.heading,
-                  content: chunk.content,
-                  createdAt: new Date(file.mtimeMs).toISOString(),
-                  model,
-                  dim: vec.length,
-                  vec: encodeVector(vec),
-                });
-                indexedChunks++;
-              }
-              db.exec("COMMIT");
-            } catch (error) {
-              db.exec("ROLLBACK");
-              throw error;
-            }
+          const embedded =
+            chunks.length > 0
+              ? await embedBatchStrict(
+                  embedder,
+                  chunks.map((c) => `${file.title}\n${c.content}`),
+                  signal,
+                )
+              : [];
+          if (signal?.aborted) {
+            return { scannedFiles: totalFiles, updatedFiles, indexedChunks, aborted: true };
           }
-          upsertFile.run({
-            folder,
-            filePath: file.filePath,
-            mtimeMs: file.mtimeMs,
-            size: file.size,
-            sha256: file.sha256,
-            updatedAt: now().toISOString(),
-          });
+
+          db.exec("BEGIN");
+          try {
+            deleteBySourceId.run("markdown", file.filePath);
+            for (let idx = 0; idx < chunks.length; idx++) {
+              const chunk = chunks[idx];
+              const { model, vec } = embedded[idx];
+              upsertChunk.run({
+                id: `md:${hashText(file.filePath)}:${idx}`,
+                source: "markdown",
+                sourceId: file.filePath,
+                folder,
+                title: file.relativePath,
+                heading: chunk.heading,
+                content: chunk.content,
+                createdAt: new Date(file.mtimeMs).toISOString(),
+                model,
+                dim: vec.length,
+                vec: encodeVector(vec),
+              });
+              indexedChunks++;
+            }
+            upsertFile.run({
+              folder,
+              filePath: file.filePath,
+              mtimeMs: file.mtimeMs,
+              size: file.size,
+              sha256: file.sha256,
+              updatedAt: now().toISOString(),
+            });
+            db.exec("COMMIT");
+          } catch (error) {
+            db.exec("ROLLBACK");
+            throw error;
+          }
           updatedFiles++;
           processedFiles++;
           onProgress?.({ phase: "indexing", totalFiles, processedFiles, updatedFiles, indexedChunks });
@@ -306,7 +363,7 @@ export function openMemoryStore(dbFile) {
         }
       }
 
-      return { scannedFiles: totalFiles, updatedFiles, indexedChunks };
+      return { scannedFiles: totalFiles, updatedFiles, indexedChunks, aborted: false };
     },
 
     /**
@@ -395,10 +452,19 @@ export function openMemoryStore(dbFile) {
         )
         .get();
       const files = db.prepare("SELECT count(*) AS count FROM memory_files").get();
+      const models = db
+        .prepare(
+          `SELECT model, dim, count(*) AS chunks
+           FROM memory_chunks
+           GROUP BY model, dim
+           ORDER BY chunks DESC`,
+        )
+        .all();
       return {
         dictations: counts.dictations ?? 0,
         noteChunks: counts.noteChunks ?? 0,
         noteFiles: files.count ?? 0,
+        models: models.map((row) => ({ model: row.model, dim: row.dim, chunks: row.chunks })),
         dbFile,
       };
     },
