@@ -1297,6 +1297,7 @@ async function main() {
     copy: (text) => clipboard.writeText(text),
     complete: compareViaModel,
     getEmbedder: getMemoryEmbedder,
+    onProgress: () => setupChanged(),
     log,
   });
 
@@ -1561,6 +1562,7 @@ async function main() {
       memory: {
         folders: currentMemoryFolders(),
         stats: memory.stats(),
+        sync: memory.syncState(),
         embed: (() => {
           const { mode, url, model, hasKey, keySource, canReuseCustomKey } = resolvedEmbedConfig();
           return { mode, modes: MEMORY_EMBED_MODES, url, model, hasKey, keySource, canReuseCustomKey };
@@ -1940,21 +1942,27 @@ async function main() {
     const current = currentMemoryFolders();
     const next = [...new Set([...current, ...picked.filePaths])];
     saveSetting(PATHS.settingsFile, "memoryFolders", JSON.stringify(next));
-    const result = await memory.rescanFolders();
+    memory
+      .scheduleSync({ includeHistory: false })
+      .catch((error) => log.warn("memory_folder_sync_failed", { error: String(error?.message ?? error) }));
     setupChanged();
-    return result;
+    return { started: true };
   });
-  handle("memory:remove-folder", async (_event, folder) => {
+  handle("memory:remove-folder", (_event, folder) => {
     const next = currentMemoryFolders().filter((item) => item !== folder);
     saveSetting(PATHS.settingsFile, "memoryFolders", JSON.stringify(next));
-    const result = await memory.rescanFolders();
+    memory
+      .scheduleSync({ includeHistory: false })
+      .catch((error) => log.warn("memory_remove_sync_failed", { error: String(error?.message ?? error) }));
     setupChanged();
-    return result;
+    return { started: true };
   });
-  handle("memory:rescan", async () => {
-    const result = await memory.syncAll();
+  handle("memory:rescan", () => {
+    memory
+      .scheduleSync({ includeHistory: true })
+      .catch((error) => log.warn("memory_rescan_failed", { error: String(error?.message ?? error) }));
     setupChanged();
-    return result;
+    return { started: true };
   });
   handle("memory:clear", () => {
     memory.clear();

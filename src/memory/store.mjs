@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { decodeVector, encodeVector, hybridScore, LOCAL_EMBED_MODEL } from "./embedder.mjs";
-import { chunkMarkdown, scanMarkdownFolder } from "./markdown.mjs";
+import { chunkMarkdown, scanMarkdownFolderAsync } from "./markdown.mjs";
 
 // 跨时间语义共振的独立向量存储（<SPEAKMORE_HOME>/data/memory.db）。
 // 独立于 history.db，不会影响现有历史表的版本迁移和回退。
@@ -11,6 +11,7 @@ import { chunkMarkdown, scanMarkdownFolder } from "./markdown.mjs";
 const SCHEMA_VERSION = 1;
 const MIN_INDEX_CHARS = 25;
 const MAX_LOCAL_SCAN_CHUNKS = 8000;
+const yieldTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function migrate(db) {
   const { user_version: current } = db.prepare("PRAGMA user_version").get();
@@ -169,7 +170,7 @@ export function openMemoryStore(dbFile) {
       });
       if (pending.length === 0) return { indexed: 0 };
 
-      const batchSize = embedder.isLocal ? 64 : 16;
+      const batchSize = 8;
       let indexed = 0;
       for (let i = 0; i < pending.length; i += batchSize) {
         const batch = pending.slice(i, i + batchSize);
@@ -199,15 +200,16 @@ export function openMemoryStore(dbFile) {
           db.exec("ROLLBACK");
           throw error;
         }
+        await yieldTurn();
       }
       return { indexed };
     },
 
     /**
-     * 增量只读扫描授权文件夹中的 Markdown 笔记，同步到 memory.db。
+     * 增量只读扫描授权文件夹中的 Markdown 笔记，同步到 memory.db（全程异步让出事件循环）。
      * @param {readonly string[]} folders
      */
-    async syncFolders(folders, { embedder, now = () => new Date() }) {
+    async syncFolders(folders, { embedder, now = () => new Date(), onProgress = null }) {
       const wanted = new Set(folders);
       // 清理已经被用户移除授权的文件夹索引
       for (const { folder } of listAllFolders.all()) {
@@ -217,13 +219,21 @@ export function openMemoryStore(dbFile) {
         }
       }
 
-      let scannedFiles = 0;
+      onProgress?.({ phase: "scanning", totalFiles: 0, processedFiles: 0, updatedFiles: 0, indexedChunks: 0 });
+      const scannedByFolder = [];
+      let totalFiles = 0;
+      for (const folder of wanted) {
+        const files = await scanMarkdownFolderAsync(folder);
+        scannedByFolder.push({ folder, files });
+        totalFiles += files.length;
+      }
+
+      let processedFiles = 0;
       let updatedFiles = 0;
       let indexedChunks = 0;
+      onProgress?.({ phase: "indexing", totalFiles, processedFiles, updatedFiles, indexedChunks });
 
-      for (const folder of wanted) {
-        const files = scanMarkdownFolder(folder);
-        scannedFiles += files.length;
+      for (const { folder, files } of scannedByFolder) {
         const existingMap = new Map(listFilesInFolder.all(folder).map((row) => [row.filePath, row]));
         const seenPaths = new Set();
 
@@ -233,7 +243,14 @@ export function openMemoryStore(dbFile) {
           const unchanged = prev && prev.sha256 === file.sha256 && prev.size === file.size;
           if (unchanged) {
             const total = countMarkdownChunks.get(file.filePath)?.count ?? 0;
-            if (total === 0 || hasMarkdownWithModel.get(file.filePath, embedder.model)) continue;
+            if (total === 0 || hasMarkdownWithModel.get(file.filePath, embedder.model)) {
+              processedFiles++;
+              if (processedFiles % 16 === 0) {
+                onProgress?.({ phase: "indexing", totalFiles, processedFiles, updatedFiles, indexedChunks });
+                await yieldTurn();
+              }
+              continue;
+            }
           }
 
           const chunks = chunkMarkdown({ title: file.title, content: file.content });
@@ -275,6 +292,9 @@ export function openMemoryStore(dbFile) {
             updatedAt: now().toISOString(),
           });
           updatedFiles++;
+          processedFiles++;
+          onProgress?.({ phase: "indexing", totalFiles, processedFiles, updatedFiles, indexedChunks });
+          await yieldTurn();
         }
 
         // 删除已从磁盘移除的文件索引
@@ -286,7 +306,7 @@ export function openMemoryStore(dbFile) {
         }
       }
 
-      return { scannedFiles, updatedFiles, indexedChunks };
+      return { scannedFiles: totalFiles, updatedFiles, indexedChunks };
     },
 
     /**

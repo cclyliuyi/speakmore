@@ -33,6 +33,7 @@ export function createMemoryController({
   copy,
   complete = null,
   getEmbedder = null,
+  onProgress = null,
   log = {},
 }) {
   const store = openMemoryStore(dbFile);
@@ -42,6 +43,26 @@ export function createMemoryController({
   let active = null;
   let compareAbort = null;
   let closed = false;
+
+  let syncRun = null;
+  let queuedSync = null;
+  let lastNotifyAt = 0;
+  let syncStatus = {
+    running: false,
+    phase: "idle",
+    totalFiles: 0,
+    processedFiles: 0,
+    updatedFiles: 0,
+    indexedChunks: 0,
+    lastCompleted: null,
+  };
+
+  function emitProgress(force = false) {
+    const now = Date.now();
+    if (!force && now - lastNotifyAt < 350) return;
+    lastNotifyAt = now;
+    onProgress?.({ ...syncStatus });
+  }
 
   const viewOf = (session) => {
     if (!session || session.hits.length === 0) return null;
@@ -73,19 +94,84 @@ export function createMemoryController({
       return card.isOpen;
     },
 
+    async runSync({ includeHistory = true } = {}) {
+      if (closed) return { scannedFiles: 0, updatedFiles: 0, indexedChunks: 0 };
+      syncStatus = {
+        running: true,
+        phase: "scanning",
+        totalFiles: 0,
+        processedFiles: 0,
+        updatedFiles: 0,
+        indexedChunks: 0,
+        lastCompleted: syncStatus.lastCompleted,
+      };
+      emitProgress(true);
+      try {
+        const embedder = currentEmbedder();
+        if (includeHistory) {
+          await store.syncHistory(readHistory(), { embedder });
+        }
+        const result = await store.syncFolders(folders(), {
+          embedder,
+          onProgress: (progress) => {
+            syncStatus = { ...syncStatus, running: true, ...progress };
+            emitProgress(false);
+          },
+        });
+        syncStatus = {
+          running: false,
+          phase: "idle",
+          totalFiles: result.scannedFiles,
+          processedFiles: result.scannedFiles,
+          updatedFiles: result.updatedFiles,
+          indexedChunks: result.indexedChunks,
+          lastCompleted: result,
+        };
+        emitProgress(true);
+        return result;
+      } catch (error) {
+        syncStatus = { ...syncStatus, running: false, phase: "idle" };
+        emitProgress(true);
+        throw error;
+      }
+    },
+
     /** 后台全量增量同步历史语音与授权笔记文件夹 */
     async syncAll() {
-      if (closed) return { scannedFiles: 0, updatedFiles: 0, indexedChunks: 0 };
-      const embedder = currentEmbedder();
-      const entries = readHistory();
-      await store.syncHistory(entries, { embedder });
-      return store.syncFolders(folders(), { embedder });
+      return this.scheduleSync({ includeHistory: true });
     },
 
     /** 重新扫描已授权的笔记文件夹 */
     async rescanFolders() {
-      if (closed) return { scannedFiles: 0, updatedFiles: 0, indexedChunks: 0 };
-      return store.syncFolders(folders(), { embedder: currentEmbedder() });
+      return this.scheduleSync({ includeHistory: false });
+    },
+
+    /**
+     * 后台单飞排队执行同步：已有任务在跑时合并下一次请求，立即返回 Promise 供后台等待而不阻塞界面。
+     */
+    scheduleSync({ includeHistory = true } = {}) {
+      if (closed) return Promise.resolve({ scannedFiles: 0, updatedFiles: 0, indexedChunks: 0 });
+      if (syncRun) {
+        queuedSync = { includeHistory: Boolean(queuedSync?.includeHistory || includeHistory) };
+        return syncRun;
+      }
+      syncRun = (async () => {
+        let next = { includeHistory };
+        let lastResult = { scannedFiles: 0, updatedFiles: 0, indexedChunks: 0 };
+        while (next && !closed) {
+          queuedSync = null;
+          lastResult = await this.runSync(next);
+          next = queuedSync;
+        }
+        return lastResult;
+      })().finally(() => {
+        syncRun = null;
+      });
+      return syncRun;
+    },
+
+    syncState() {
+      return { ...syncStatus };
     },
 
     /**

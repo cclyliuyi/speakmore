@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -89,4 +89,35 @@ test("完整闭环：上屏撞库推送细胶囊 → 点击展开记忆卡片 �
 
   await controller.onCardAction("dismiss");
   assert.equal(controller.open, false);
+});
+
+test("scheduleSync 后台单飞队列并发合并与实时进度上报", async () => {
+  const vault = join(dir, "vault");
+  mkdirSync(vault, { recursive: true });
+  for (let i = 0; i < 4; i++) {
+    writeFileSync(
+      join(vault, `n-${i}.md`),
+      `# 笔记 ${i}\n\n这是一段用于验证后台分片进度回调与非阻塞队列的笔记内容 ${i}。`,
+    );
+  }
+  const progressEvents = [];
+  controller = createMemoryController({
+    dbFile: join(dir, "data", "memory.db"),
+    isEnabled: () => true,
+    folders: () => [vault],
+    readHistory: () => [],
+    pushCapsule: () => {},
+    card: { isOpen: false, show() {}, update() {}, hide() {} },
+    paste: async () => ({ ok: true }),
+    copy: () => {},
+    onProgress: (state) => progressEvents.push(state),
+  });
+
+  const p1 = controller.scheduleSync({ includeHistory: false });
+  const p2 = controller.scheduleSync({ includeHistory: false });
+  const result = await Promise.all([p1, p2]);
+  assert.equal(result[0].scannedFiles, 4);
+  assert.ok(progressEvents.some((e) => e.running === true));
+  assert.equal(progressEvents.at(-1).running, false);
+  assert.equal(controller.syncState().running, false);
 });

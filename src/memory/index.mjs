@@ -17,5 +17,5 @@ export {
   localEmbed,
   testCloudEmbedding,
 } from "./embedder.mjs";
-export { chunkMarkdown, IGNORED_DIRS, scanMarkdownFolder } from "./markdown.mjs";
+export { chunkMarkdown, IGNORED_DIRS, scanMarkdownFolder, scanMarkdownFolderAsync } from "./markdown.mjs";
 export { openMemoryStore } from "./store.mjs";

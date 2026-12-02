@@ -181,10 +181,45 @@ export function createSettings({ refresh }) {
     renderMemory(setup.memory, setup.memoryResurfacing === true);
   }
 
-  function syncEmbedFields(mode) {
+  let embedEditorOpen = false;
+  let embedDraft = null;
+  let wasSyncRunning = false;
+
+  function captureEmbedDraft() {
+    embedDraft = {
+      mode: $("memory-embed-mode").value,
+      url: $("memory-embed-url").value,
+      model: $("memory-embed-model").value,
+      apiKey: $("memory-embed-key").value,
+    };
+  }
+
+  function applyEmbedView(embed) {
+    const mode = embedEditorOpen && embedDraft ? embedDraft.mode : (embed.mode ?? "local");
     const isApi = mode === "api";
-    $("memory-embed-local-note").hidden = isApi;
-    $("memory-embed-api-fields").hidden = !isApi;
+    const configured = Boolean(embed.url && embed.model);
+    if (!isApi) {
+      $("memory-embed-local-note").hidden = false;
+      $("memory-embed-api-summary").hidden = true;
+      $("memory-embed-api-fields").hidden = true;
+      return;
+    }
+    $("memory-embed-local-note").hidden = true;
+    const showEditor = embedEditorOpen || !configured;
+    $("memory-embed-api-summary").hidden = showEditor;
+    $("memory-embed-api-fields").hidden = !showEditor;
+    if (!showEditor) {
+      let host = embed.url;
+      try {
+        host = new URL(embed.url).host;
+      } catch {
+        // 保持原始文本
+      }
+      $("memory-embed-summary-text").textContent = t("preferences.memory.embedConfigured", {
+        model: embed.model,
+        host,
+      });
+    }
   }
 
   function renderMemory(memory, enabled) {
@@ -195,16 +230,43 @@ export function createSettings({ refresh }) {
       files: memory.stats?.noteFiles ?? 0,
       chunks: memory.stats?.noteChunks ?? 0,
     });
+    const sync = memory.sync ?? {};
+    if (sync.running) {
+      wasSyncRunning = true;
+      const note =
+        sync.phase === "scanning" || !sync.totalFiles
+          ? t("preferences.memory.syncScanning")
+          : t("preferences.memory.syncProgress", { processed: sync.processedFiles, total: sync.totalFiles });
+      showNote("memory-note", note);
+    } else if (wasSyncRunning) {
+      wasSyncRunning = false;
+      showNote(
+        "memory-note",
+        t("preferences.memory.scanned", {
+          files: sync.lastCompleted?.scannedFiles ?? memory.stats?.noteFiles ?? 0,
+          updated: sync.lastCompleted?.updatedFiles ?? 0,
+        }),
+        "ok",
+      );
+    }
+
     const embed = memory.embed ?? {};
     const modes = embed.modes ?? ["local", "api"];
+    const selectedMode = embedEditorOpen && embedDraft ? embedDraft.mode : (embed.mode ?? "local");
     fillSelect(
       $("memory-embed-mode"),
       modes.map((id) => [id, t(`memoryEmbedModes.${id}`)]),
-      embed.mode ?? "local",
+      selectedMode,
     );
-    $("memory-embed-url").value = embed.url ?? "";
-    $("memory-embed-model").value = embed.model ?? "";
-    $("memory-embed-key").value = "";
+    if (embedEditorOpen && embedDraft) {
+      $("memory-embed-url").value = embedDraft.url;
+      $("memory-embed-model").value = embedDraft.model;
+      $("memory-embed-key").value = embedDraft.apiKey;
+    } else {
+      $("memory-embed-url").value = embed.url ?? "";
+      $("memory-embed-model").value = embed.model ?? "";
+      $("memory-embed-key").value = "";
+    }
     $("memory-embed-key").placeholder = embed.hasKey
       ? t("preferences.memory.embedKeySaved")
       : t("preferences.memory.embedKeyPlaceholder");
@@ -215,7 +277,7 @@ export function createSettings({ refresh }) {
     } else {
       hint.hidden = true;
     }
-    syncEmbedFields(embed.mode ?? "local");
+    applyEmbedView(embed);
 
     const list = $("memory-folders");
     const folders = memory.folders ?? [];
@@ -401,10 +463,6 @@ export function createSettings({ refresh }) {
         showNote("memory-note", null);
         return;
       }
-      showNote(
-        "memory-note",
-        t("preferences.memory.scanned", { files: result.scannedFiles, updated: result.updatedFiles }),
-      );
       await refresh();
     } catch (error) {
       showNote("memory-note", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
@@ -414,11 +472,7 @@ export function createSettings({ refresh }) {
   $("memory-rescan").addEventListener("click", async () => {
     showNote("memory-note", t("preferences.memory.scanning"));
     try {
-      const result = await window.speakmore.rescanMemory();
-      showNote(
-        "memory-note",
-        t("preferences.memory.scanned", { files: result.scannedFiles, updated: result.updatedFiles }),
-      );
+      await window.speakmore.rescanMemory();
       await refresh();
     } catch (error) {
       showNote("memory-note", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
@@ -427,6 +481,7 @@ export function createSettings({ refresh }) {
 
   $("memory-clear").addEventListener("click", async () => {
     showNote("memory-note", null);
+    wasSyncRunning = false;
     try {
       await window.speakmore.clearMemoryIndex();
       showNote("memory-note", t("preferences.memory.cleared"));
@@ -438,21 +493,41 @@ export function createSettings({ refresh }) {
 
   $("memory-embed-mode").addEventListener("change", async (event) => {
     const mode = event.target.value;
-    syncEmbedFields(mode);
     showNote("memory-embed-note", null);
-    if (mode === "local") {
-      try {
-        await window.speakmore.saveMemoryEmbed({
-          mode: "local",
-          url: $("memory-embed-url").value,
-          model: $("memory-embed-model").value,
-        });
-        showNote("memory-embed-note", t("preferences.memory.embedSaved"), "ok");
-        await refresh();
-      } catch (error) {
-        showNote("memory-embed-note", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
-      }
+    if (mode === "api") {
+      embedEditorOpen = true;
+      captureEmbedDraft();
+      applyEmbedView({ mode: "api", url: $("memory-embed-url").value, model: $("memory-embed-model").value });
+      return;
     }
+    embedEditorOpen = false;
+    embedDraft = null;
+    applyEmbedView({ mode: "local" });
+    try {
+      await window.speakmore.saveMemoryEmbed({
+        mode: "local",
+        url: $("memory-embed-url").value,
+        model: $("memory-embed-model").value,
+      });
+      showNote("memory-embed-note", t("preferences.memory.embedSaved"), "ok");
+      await refresh();
+    } catch (error) {
+      showNote("memory-embed-note", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
+    }
+  });
+
+  for (const id of ["memory-embed-url", "memory-embed-model", "memory-embed-key"]) {
+    $(id).addEventListener("input", () => {
+      embedEditorOpen = true;
+      captureEmbedDraft();
+    });
+  }
+
+  $("memory-embed-edit").addEventListener("click", () => {
+    embedEditorOpen = true;
+    captureEmbedDraft();
+    showNote("memory-embed-note", null);
+    applyEmbedView({ mode: "api", url: $("memory-embed-url").value, model: $("memory-embed-model").value });
   });
 
   $("memory-embed-save").addEventListener("click", async () => {
@@ -465,6 +540,8 @@ export function createSettings({ refresh }) {
         apiKey: $("memory-embed-key").value,
       });
       $("memory-embed-key").value = "";
+      embedEditorOpen = false;
+      embedDraft = null;
       showNote("memory-embed-note", t("preferences.memory.embedSaved"), "ok");
       await refresh();
     } catch (error) {
@@ -472,16 +549,11 @@ export function createSettings({ refresh }) {
     }
   });
 
-  $("memory-embed-test").addEventListener("click", async () => {
-    const btn = $("memory-embed-test");
+  async function runEmbedConnectivityTest(btn, payload) {
     btn.disabled = true;
     showNote("memory-embed-note", t("preferences.memory.embedTesting"));
     try {
-      const result = await window.speakmore.testMemoryEmbed({
-        url: $("memory-embed-url").value,
-        model: $("memory-embed-model").value,
-        apiKey: $("memory-embed-key").value,
-      });
+      const result = await window.speakmore.testMemoryEmbed(payload);
       if (result.ok) {
         showNote(
           "memory-embed-note",
@@ -500,7 +572,19 @@ export function createSettings({ refresh }) {
     } finally {
       btn.disabled = false;
     }
-  });
+  }
+
+  $("memory-embed-test").addEventListener("click", () =>
+    runEmbedConnectivityTest($("memory-embed-test"), {
+      url: $("memory-embed-url").value,
+      model: $("memory-embed-model").value,
+      apiKey: $("memory-embed-key").value,
+    }),
+  );
+
+  $("memory-embed-summary-test").addEventListener("click", () =>
+    runEmbedConnectivityTest($("memory-embed-summary-test"), {}),
+  );
 
   // 程序坞里显示不显示：主进程当场换
   $("dock-icon").addEventListener("change", async (event) => {
@@ -687,7 +771,7 @@ export function createSettings({ refresh }) {
       event.clientX <= box.right &&
       event.clientY >= box.top &&
       event.clientY <= box.bottom;
-    if (!inside) dialog.close();
+    if (!inside && !embedEditorOpen) dialog.close();
   });
 
   return {

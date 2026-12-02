@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { basename, extname, join, relative, resolve } from "node:path";
 
 // 本地 Markdown / Obsidian 笔记扫描与分块。
@@ -27,8 +28,25 @@ function stripFrontmatter(text) {
   return after === -1 ? "" : text.slice(after + 1);
 }
 
+function buildNoteEntry(root, fullPath, entryName, mtimeMs, size, raw) {
+  const sha256 = createHash("sha256").update(raw).digest("hex");
+  return {
+    filePath: fullPath,
+    relativePath: relative(root, fullPath).replaceAll("\\", "/"),
+    title: basename(entryName, extname(entryName)),
+    mtimeMs,
+    size,
+    sha256,
+    content: raw,
+  };
+}
+
+const isSkippedDir = (name) => name.startsWith(".") || IGNORED_DIRS.has(name);
+const isMarkdownFile = (name) => MARKDOWN_EXTS.has(extname(name).toLowerCase());
+const yieldLoop = () => new Promise((resolveTurn) => setTimeout(resolveTurn, 0));
+
 /**
- * 纯只读扫描授权文件夹下的 Markdown 文件。
+ * 纯只读扫描授权文件夹下的 Markdown 文件（同步版）。
  * 跳过隐藏目录、IGNORED_DIRS、符号链接和超大文件（默认 512 KB）。
  * @param {string} folderPath
  * @param {{ maxFileBytes?: number }} [options]
@@ -52,20 +70,18 @@ export function scanMarkdownFolder(folderPath, { maxFileBytes = 512 * 1024 } = {
       if (entry.isSymbolicLink()) continue;
       const fullPath = join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name.startsWith(".") || IGNORED_DIRS.has(entry.name)) continue;
-        visit(fullPath);
+        if (!isSkippedDir(entry.name)) visit(fullPath);
         continue;
       }
-      if (!entry.isFile()) continue;
-      if (!MARKDOWN_EXTS.has(extname(entry.name).toLowerCase())) continue;
+      if (!entry.isFile() || !isMarkdownFile(entry.name)) continue;
 
-      let stat;
+      let fileStat;
       try {
-        stat = statSync(fullPath);
+        fileStat = statSync(fullPath);
       } catch {
         continue;
       }
-      if (stat.size === 0 || stat.size > maxFileBytes) continue;
+      if (fileStat.size === 0 || fileStat.size > maxFileBytes) continue;
 
       let raw;
       try {
@@ -73,21 +89,69 @@ export function scanMarkdownFolder(folderPath, { maxFileBytes = 512 * 1024 } = {
       } catch {
         continue;
       }
-      const sha256 = createHash("sha256").update(raw).digest("hex");
-      const rel = relative(root, fullPath).replaceAll("\\", "/");
-      results.push({
-        filePath: fullPath,
-        relativePath: rel,
-        title: basename(entry.name, extname(entry.name)),
-        mtimeMs: stat.mtimeMs,
-        size: stat.size,
-        sha256,
-        content: raw,
-      });
+      results.push(buildNoteEntry(root, fullPath, entry.name, fileStat.mtimeMs, fileStat.size, raw));
     }
   };
 
   visit(root);
+  return results;
+}
+
+/**
+ * 非阻塞异步只读扫描授权文件夹下的 Markdown 文件：分片让出事件循环，避免大量文件导致界面假死。
+ * @param {string} folderPath
+ * @param {{ maxFileBytes?: number, yieldEvery?: number }} [options]
+ */
+export async function scanMarkdownFolderAsync(folderPath, { maxFileBytes = 512 * 1024, yieldEvery = 4 } = {}) {
+  const root = resolve(folderPath);
+  let rootStat;
+  try {
+    rootStat = await lstat(root);
+  } catch {
+    return [];
+  }
+  if (!rootStat.isDirectory()) return [];
+
+  const results = [];
+  let seen = 0;
+
+  const visit = async (dir) => {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const fullPath = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!isSkippedDir(entry.name)) await visit(fullPath);
+        continue;
+      }
+      if (!entry.isFile() || !isMarkdownFile(entry.name)) continue;
+
+      let fileStat;
+      try {
+        fileStat = await stat(fullPath);
+      } catch {
+        continue;
+      }
+      if (fileStat.size === 0 || fileStat.size > maxFileBytes) continue;
+
+      let raw;
+      try {
+        raw = await readFile(fullPath, "utf8");
+      } catch {
+        continue;
+      }
+      results.push(buildNoteEntry(root, fullPath, entry.name, fileStat.mtimeMs, fileStat.size, raw));
+      seen++;
+      if (seen % yieldEvery === 0) await yieldLoop();
+    }
+  };
+
+  await visit(root);
   return results;
 }
 

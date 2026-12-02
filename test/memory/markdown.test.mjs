@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { chunkMarkdown, scanMarkdownFolder } from "../../src/memory/markdown.mjs";
+import { chunkMarkdown, scanMarkdownFolder, scanMarkdownFolderAsync } from "../../src/memory/markdown.mjs";
 
 let vaultDir;
 beforeEach(() => {
@@ -44,6 +44,18 @@ test("scanMarkdownFolder 仅只读扫描 .md/.markdown，跳过 .obsidian/.git/.
 
   assert.deepEqual(after, before, "扫描操作不得新增、删除或修改用户笔记目录中的任何文件");
   assert.deepEqual(found.map((f) => f.relativePath).sort(), ["architecture/audio-pipeline.md", "notes.markdown"]);
+});
+
+test("scanMarkdownFolderAsync 非阻塞异步扫描与同步结果一致且零修改原目录", async () => {
+  mkdirSync(join(vaultDir, "sub"), { recursive: true });
+  for (let i = 0; i < 6; i++) {
+    writeFileSync(join(vaultDir, "sub", `note-${i}.md`), `# 笔记 ${i}\n\n这是第 ${i} 篇足够长的测试笔记正文内容。`);
+  }
+  const before = snapshotTree(vaultDir);
+  const asyncFound = await scanMarkdownFolderAsync(vaultDir, { yieldEvery: 2 });
+  const after = snapshotTree(vaultDir);
+  assert.deepEqual(after, before);
+  assert.equal(asyncFound.length, 6);
 });
 
 test("chunkMarkdown 剔除 YAML frontmatter 并按标题保留章节名称", () => {

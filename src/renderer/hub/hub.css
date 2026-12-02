@@ -1530,6 +1530,21 @@
   width: 100%;
 }
 
+.memory-embed-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.memory-embed-summary-text {
+  font-size: var(--text-body);
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .setting-desc {
   margin: 0;
   font-size: var(--text-micro);

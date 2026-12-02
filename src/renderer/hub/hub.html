@@ -526,6 +526,13 @@
               <select class="select" id="memory-embed-mode"></select>
             </div>
             <p class="setting-desc" id="memory-embed-local-note" data-i18n="preferences.memory.embedLocalNote">Offline lightweight model: zero downloads and zero network calls, matching by semantic features and term coverage.</p>
+            <div class="memory-embed-summary" id="memory-embed-api-summary" hidden>
+              <span class="memory-embed-summary-text" id="memory-embed-summary-text"></span>
+              <div class="memory-actions">
+                <button type="button" class="button small" id="memory-embed-edit" data-i18n="preferences.memory.embedEdit">Edit</button>
+                <button type="button" class="button small" id="memory-embed-summary-test" data-i18n="preferences.memory.embedTest">Test connection</button>
+              </div>
+            </div>
             <div class="memory-embed-api" id="memory-embed-api-fields" hidden>
               <div class="memory-field">
                 <label class="setting-label" for="memory-embed-url" data-i18n="preferences.memory.embedUrl">API Base URL</label>
