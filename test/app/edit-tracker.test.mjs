@@ -79,7 +79,7 @@ describe("edit tracker", () => {
     });
 
     tracker.track({ audioId: "a1", text: "请章伟明天演示" });
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, 180));
 
     assert.deepEqual(vocab.terms(), ["张伟", "OpenAI"]);
     assert.deepEqual(learnedEvents, [["张伟"]]);
@@ -415,5 +415,128 @@ describe("edit tracker", () => {
     assert.deepEqual(vocab.terms(), ["张伟"]);
     assert.deepEqual(recordedPairs, [{ from: "章伟", to: "张伟" }]);
     assert.deepEqual(learnedEvents, [{ terms: ["张伟"], pairs: [{ from: "章伟", to: "张伟" }] }]);
+  });
+
+  it("survives mid-sentence backspace + IME pause and rescues 次时代 -> 次世代 when LLM returns []", async () => {
+    let stage = 0;
+    const vocab = makeMemoryVocab(["OpenAI"]);
+    const recordedPairs = [];
+    const learnedEvents = [];
+    const tracker = createEditTracker({
+      readContext: async () => {
+        stage += 1;
+        if (stage <= 1) return { app: "Code.exe", title: "输入框", before: "我们今天讨论次时代游戏技术" };
+        // 先删掉“次时代”，且在输入法选词期间停顿超过 idleSettleMs，随后才打上“次世代”
+        if (stage <= 6) return { app: "Code.exe", title: "输入框", before: "我们今天讨论游戏技术" };
+        return { app: "Code.exe", title: "输入框", before: "我们今天讨论次世代游戏技术" };
+      },
+      isEnabled: () => true,
+      currentRoute: () => ({ mode: "local", polish: { vendor: "deepseek", model: "deepseek-flash" } }),
+      keyOf: () => ({ apiKey: "sk-test" }),
+      vocabulary: vocab,
+      corrections: {
+        record(from, to) {
+          recordedPairs.push({ from, to });
+          return true;
+        },
+      },
+      onLearned: (terms, pairs) => learnedEvents.push({ terms, pairs }),
+      log: quiet,
+      createChat: async () => ({
+        endpoint: { id: "deepseek", name: "DeepSeek" },
+        client: {
+          async complete() {
+            return {
+              text: "[]",
+              problem: null,
+              usage: {
+                model: "deepseek-flash",
+                inputTokens: 12,
+                audioTokens: 0,
+                cachedTokens: 0,
+                outputTokens: 2,
+                thinkingTokens: 0,
+                costUsd: 0,
+              },
+            };
+          },
+        },
+      }),
+      timings: { ...FAST, noEditTimeoutMs: 250, maxWindowMs: 400 },
+    });
+
+    tracker.track({ audioId: "mid-del", text: "我们今天讨论次时代游戏技术" });
+    await new Promise((r) => setTimeout(r, 150));
+
+    assert.deepEqual(vocab.terms(), ["次世代", "OpenAI"]);
+    assert.deepEqual(recordedPairs, [{ from: "次时代", to: "次世代" }]);
+    assert.deepEqual(learnedEvents, [{ terms: ["次世代"], pairs: [{ from: "次时代", to: "次世代" }] }]);
+  });
+
+  it("keeps watching after first idle settle to catch subsequent edits within the window", async () => {
+    let stage = 0;
+    const vocab = makeMemoryVocab();
+    const recordedPairs = [];
+    const tracker = createEditTracker({
+      readContext: async () => {
+        stage += 1;
+        if (stage === 1) return { app: "Code.exe", title: "对话", before: "请章伟看看次时代方案" };
+        // 先改完第一处“张伟”，停顿超过 idleSettleMs 结算第一轮，随后再改“次世代”
+        if (stage <= 6) return { app: "Code.exe", title: "对话", before: "请张伟看看次时代方案" };
+        return { app: "Code.exe", title: "对话", before: "请张伟看看次世代方案" };
+      },
+      isEnabled: () => true,
+      currentRoute: () => ({ mode: "private" }),
+      keyOf: () => null,
+      vocabulary: vocab,
+      corrections: {
+        record(from, to) {
+          recordedPairs.push({ from, to });
+          return true;
+        },
+      },
+      log: quiet,
+      timings: { ...FAST, noEditTimeoutMs: 200, maxWindowMs: 300 },
+    });
+
+    tracker.track({ audioId: "multi-edit", text: "请章伟看看次时代方案" });
+    await new Promise((r) => setTimeout(r, 160));
+
+    assert.deepEqual(vocab.terms(), ["次世代", "张伟"]);
+    assert.deepEqual(recordedPairs, [
+      { from: "章伟", to: "张伟" },
+      { from: "次时代", to: "次世代" },
+    ]);
+  });
+
+  it("captures short-sentence head-and-tail-edited fuzzy baseline via middle anchor fallback", async () => {
+    const vocab = makeMemoryVocab();
+    const recordedPairs = [];
+    const tracker = createEditTracker({
+      readContext: async () => ({
+        app: "Code.exe",
+        title: "短句",
+        // 首部“次时代->次世代”与尾部“老架构->新框架”同时在基线窗口内被快速改动，首尾锚点都失效，靠中段锚点命中
+        before: "次世代平台方案需要新框架",
+      }),
+      isEnabled: () => true,
+      currentRoute: () => ({ mode: "private" }),
+      keyOf: () => null,
+      vocabulary: vocab,
+      corrections: {
+        record(from, to) {
+          recordedPairs.push({ from, to });
+          return true;
+        },
+      },
+      log: quiet,
+      timings: FAST,
+    });
+
+    tracker.track({ audioId: "short-fuzzy", text: "次时代平台方案需要老架构" });
+    await new Promise((r) => setTimeout(r, 90));
+
+    assert.ok(vocab.terms().includes("次世代"));
+    assert.ok(recordedPairs.some((p) => p.from === "次时代" && p.to === "次世代"));
   });
 });

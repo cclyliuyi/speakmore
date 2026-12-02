@@ -287,11 +287,14 @@ export function locateEditedSegment(beforeText, pastedText, currentText, afterTe
   const spans = diffSpans(pasted, editedSegment);
   const meaningful = spans.some((s) => stripIgnored(s.to) !== "" || stripIgnored(s.from) !== "");
   if (!meaningful) return null;
-  // 纯补充插字（例如把“匹配”前头补上“语义”变成“语义匹配”）说明识别原文没念错，不应算词典纠错
+  // 纯补充插字（例如把“匹配”前头补上“语义”变成“语义匹配”）说明识别原文没念错；
+  // 句中纯删字（例如退格删掉错词、正在拼音选词）则尚未完成修改，避免过早结算并提前结束观察
   const editedChars = [...editedSegment];
-  const hasReplacement = spans.some(
-    (s) => stripIgnored(s.from) !== "" || (stripIgnored(s.to) !== "" && isIntraAsciiSpellingInsertion(s, editedChars)),
-  );
+  const hasDeletedSource = spans.some((s) => stripIgnored(s.from) !== "");
+  const hasInsertedTarget = spans.some((s) => stripIgnored(s.to) !== "");
+  const hasReplacement =
+    (hasDeletedSource && hasInsertedTarget) ||
+    spans.some((s) => stripIgnored(s.to) !== "" && isIntraAsciiSpellingInsertion(s, editedChars));
   if (!hasReplacement) return null;
 
   return {
@@ -314,8 +317,70 @@ function validCandidateTerm(raw, pastedText) {
   return term;
 }
 
-/** 围绕一个中文改动区间按姓氏/词边界扩展；onlySurname=true 时只抽取完整中文人名 */
-function expandCjkTerm(chars, span, { onlySurname = false } = {}) {
+const HAN_SEGMENTER =
+  typeof Intl?.Segmenter === "function" ? new Intl.Segmenter("zh-CN", { granularity: "word" }) : null;
+
+/** 利用中文分词边界抽取包含修改点的 2–4 字同音纠错词（如“次[时→世]代→次世代”、“语[意→义]→语义”） */
+function extractSingleCharHomophoneTerm(edited, span) {
+  const fromChars = [...span.from];
+  const toChars = [...span.to];
+  if (fromChars.length !== 1 || toChars.length !== 1) return null;
+  if (!HAN_CHAR.test(fromChars[0]) || !HAN_CHAR.test(toChars[0])) return null;
+  if (CJK_BOUNDARY_CHARS.has(fromChars[0]) || CJK_BOUNDARY_CHARS.has(toChars[0])) return null;
+
+  if (!HAN_SEGMENTER) return null;
+  const tokens = [];
+  let cpIdx = 0;
+  for (const seg of HAN_SEGMENTER.segment(edited)) {
+    const chars = [...seg.segment];
+    tokens.push({ text: seg.segment, chars, start: cpIdx, end: cpIdx + chars.length });
+    cpIdx += chars.length;
+  }
+  const hitIdx = tokens.findIndex((t) => t.start <= span.start && t.end >= span.end);
+  if (hitIdx === -1) return null;
+
+  const hit = tokens[hitIdx];
+  let candidate = null;
+  if (hit.chars.length >= 2 && hit.chars.length <= 4 && hit.chars.every((c) => HAN_CHAR.test(c))) {
+    candidate = hit.text;
+  } else if (hit.chars.length === 1 && HAN_CHAR.test(hit.text) && !CJK_BOUNDARY_CHARS.has(hit.text)) {
+    // 部分双字/三字新词在 ICU 中会拆成连续单字（如“语”“义”），仅合并紧邻的非虚词单字
+    let l = hitIdx;
+    let r = hitIdx + 1;
+    while (
+      l > 0 &&
+      tokens[l - 1].chars.length === 1 &&
+      HAN_CHAR.test(tokens[l - 1].text) &&
+      !CJK_BOUNDARY_CHARS.has(tokens[l - 1].text) &&
+      r - (l - 1) <= 4
+    ) {
+      l -= 1;
+    }
+    while (
+      r < tokens.length &&
+      tokens[r].chars.length === 1 &&
+      HAN_CHAR.test(tokens[r].text) &&
+      !CJK_BOUNDARY_CHARS.has(tokens[r].text) &&
+      r + 1 - l <= 4
+    ) {
+      r += 1;
+    }
+    const merged = tokens
+      .slice(l, r)
+      .map((t) => t.text)
+      .join("");
+    if ([...merged].length >= 2) candidate = merged;
+  }
+
+  if (!candidate) return null;
+  const candChars = [...candidate];
+  if (candChars.length < 2 || candChars.length > 4) return null;
+  if (FOLLOWING_TWO_CHAR_PREFIXES.has(candidate) || candChars.every((c) => CJK_BOUNDARY_CHARS.has(c))) return null;
+  return candidate;
+}
+
+/** 围绕一个中文改动区间按姓氏/词边界扩展；onlySurname=true 时仅抽取完整中文人名或高置信同音单字纠错词 */
+function expandCjkTerm(chars, span, { onlySurname = false, edited = "" } = {}) {
   if (span.to === "" || !isAllHan(span.to)) return null;
   const start = span.start;
   const end = span.end;
@@ -370,6 +435,10 @@ function expandCjkTerm(chars, span, { onlySurname = false } = {}) {
       return chars.slice(s, e).join("");
     }
   }
+
+  // 3. 单字同音/近音替换（如 次时代→次世代、语意→语义），借分词边界精确切出 2–4 字词
+  const homophoneTerm = edited ? extractSingleCharHomophoneTerm(edited, span) : null;
+  if (homophoneTerm) return homophoneTerm;
 
   if (onlySurname) return null;
 
@@ -434,7 +503,7 @@ function collectLocalTerms(pastedText, editedSegment, { onlyHighConfidence = fal
     }
 
     if ([...span.to].some((c) => HAN_CHAR.test(c))) {
-      const term = expandCjkTerm(chars, span, { onlySurname: onlyHighConfidence });
+      const term = expandCjkTerm(chars, span, { onlySurname: onlyHighConfidence, edited });
       if (term) pushTerm(term);
     }
 
@@ -453,22 +522,22 @@ function collectLocalTerms(pastedText, editedSegment, { onlyHighConfidence = fal
 export const extractTermsLocal = (pastedText, editedSegment) => collectLocalTerms(pastedText, editedSegment);
 
 /**
- * 高置信度本地兜底抽取：仅提取明确被改过的英文/数字技术词与完整中文姓名。
+ * 高置信度本地兜底抽取：提取明确被改过的英文/数字技术词、完整中文姓名，以及单字同音替换词（如 次时代→次世代）。
  * 当在线模型过于保守返回 [] 时用来补漏。
  */
 export const extractHighConfidenceLocal = (pastedText, editedSegment) =>
   collectLocalTerms(pastedText, editedSegment, { onlyHighConfidence: true });
 
-export const LEARN_SYSTEM_PROMPT = `你是语音输入法词典学习助手。用户在粘贴语音识别结果后手动改了几处地方，你要对比“识别原文”和“用户修改后”，只提取真正属于“语音识别误识（同音、近音、中英音译、拼写偏误）”且值得放进个人词典的专有词条（人名、称呼、型号/品牌/产品名、缩略词、英文词、专业术语）。
+export const LEARN_SYSTEM_PROMPT = `你是语音输入法词典学习助手。用户在粘贴语音识别结果后手动改了几处地方，你要对比“识别原文”和“用户修改后”，只提取真正属于“语音识别误识（同音、近音、中英音译、拼写偏误）”且值得放进个人词典的词条（不仅限于人名、品牌/产品名，也包括任何被语音同音/近音识别错的术语、专名与高频词汇，如 次时代→次世代、语意→语义）。
 
 必须严格遵守以下规则：
-1. 只有当“识别原文”里有对应片段被替换掉，且“用户修改后”与被换掉的片段发音相近/同音/音译或拼写误识（如 玉老师→于老师、画梅太→华镁钛、错误音射→错误映射、章伟→张伟、K metal→Kymeta、Adobe→Anthropic、Claude→Carbon），才提取改后的词条。
+1. 只有当“识别原文”里有对应片段被替换掉，且“用户修改后”与被换掉的片段发音相近/同音/音译或拼写误识（如 次时代→次世代、语意→语义、玉老师→于老师、画梅太→华镁钛、错误音射→错误映射、章伟→张伟、K metal→Kymeta、Adobe→Anthropic、Claude→Carbon），才提取改后的词条。
 2. 中文人名必须连姓带名完整提取（如 章伟→张伟 提取“张伟”，司马意→司马懿 提取“司马懿”），绝不提取单字。
 3. 英文词、品牌名、代码/框架名保留正确大小写（如 GitHub、TypeScript、SpeakMore、Carbon、Neon）。
 4. 【严禁提取】纯补充/漏说后手动插入的词（原文里根本没念过那几个字，如 匹配→语义匹配、开会→下午开会、系统→本地系统）。
 5. 【严禁提取】用户自己改写表达/换用含义完全不同的近义或不同词（语音发音差异很大、非识别错误，如 测试→验证、方案→思路、不错→很好、删掉重写等）。
 6. 只改了标点、语气词、语法措辞或末尾接着新打的普通句子时，返回空数组 []。
-7. 只输出一个 JSON 字符串数组（如 ["Carbon", "Neon", "张伟"]），不要任何解释、前后缀或 Markdown 标题。`;
+7. 只输出一个 JSON 字符串数组（如 ["次世代", "Carbon", "张伟"]），不要任何解释、前后缀或 Markdown 标题。`;
 
 export function learnUserInput({ pastedText, editedSegment }) {
   const safePasted = normalizeLineEndings(pastedText).replace(CJK_CLOSING_TAG, "<\\/$1>");

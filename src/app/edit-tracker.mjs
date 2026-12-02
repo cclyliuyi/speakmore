@@ -14,15 +14,15 @@ import {
 import { normalizeTerm, termKey } from "../vocabulary/terms.mjs";
 
 // 贴字后编辑跟踪与自动词典学习：
-// 1. 贴入文字后按 200 / 500 / 900 / 1500ms 最多尝试 4 次读取焦点输入框基线，兼容部分应用粘贴上屏略晚或边粘贴边改的情况；
-// 2. 在 60 秒观察窗口内检测到手动修改后，用户停顿 1.8 秒、切走窗口、聊天回车发送或立刻开始下一次听写（flush）时结算；
-// 3. 在线模式下用当前模型提取完整人名与中英文专有名词；若模型过于保守返回空列表，用高置信度英文/姓氏规则与已有词典热词补漏；
+// 1. 贴入文字后按 80 / 250 / 600 / 1200ms 最多尝试 4 次读取焦点输入框基线，兼容部分应用粘贴上屏略晚或边粘贴边改的情况；
+// 2. 在 60 秒观察窗口内持续监听修改：每次停顿 2.5 秒可先结算一轮并继续留窗观察后续改动，切走窗口、聊天回车发送或开始下一次听写（flush）时立即结算；
+// 3. 在线模式下用当前模型提取完整人名与中英文专有名词；若模型过于保守返回空列表，用高置信度英文/姓氏/单字同音替换规则与已有词典热词补漏；
 // 4. 新词添加到词典最前面；若该词原本排在词典 20 名之后（本机转写热词窗口带不到），自动提到第 1 位；同步记下错词映射对并经悬浮条通知。
 
 const DEFAULT_TIMINGS = Object.freeze({
-  initialDelaysMs: Object.freeze([200, 500, 900, 1500]),
+  initialDelaysMs: Object.freeze([80, 250, 600, 1200]),
   pollIntervalMs: 350,
-  idleSettleMs: 1800,
+  idleSettleMs: 2500,
   noEditTimeoutMs: 30_000,
   maxWindowMs: 60_000,
   modelTimeoutMs: 5_000,
@@ -60,10 +60,11 @@ function findPastedSpan(baseline, pasted, { allowFuzzy = false } = {}) {
       alreadyEdited: false,
     };
   }
-  // 长句粘贴后用户手速很快（在 200-1500ms 取基线窗口内已改了几个字）时，用首尾各 10 字作锚点兜底捕获
-  if (allowFuzzy && pasted.length >= 16) {
-    const head = pasted.slice(0, 10);
-    const tail = pasted.slice(-10);
+  // 用户手速很快（在取基线窗口内已改了几个字）时，按文本长度动态取首/尾/中段锚点兜底捕获
+  if (allowFuzzy && pasted.length >= 8) {
+    const anchorLen = Math.min(10, Math.max(4, Math.floor(pasted.length / 3)));
+    const head = pasted.slice(0, anchorLen);
+    const tail = pasted.slice(-anchorLen);
     const headPos = full.lastIndexOf(head);
     if (headPos !== -1) {
       const tailPos = full.indexOf(tail, headPos + head.length);
@@ -81,6 +82,21 @@ function findPastedSpan(baseline, pasted, { allowFuzzy = false } = {}) {
       return {
         anchorBefore: estStart <= 4 ? "" : full.slice(0, Math.max(0, estStart - 4)),
         anchorAfter: full.slice(tailPos + tail.length),
+        baseFull: full,
+        pastedNormalized: pasted,
+        alreadyEdited: true,
+      };
+    }
+    // 兜底：若用户恰好把首部和尾部都改了，尝试用中间片段定位整句范围
+    const midStart = Math.floor((pasted.length - anchorLen) / 2);
+    const mid = pasted.slice(midStart, midStart + anchorLen);
+    const midPos = full.lastIndexOf(mid);
+    if (midPos !== -1) {
+      const estStart = Math.max(0, midPos - midStart);
+      const estEnd = Math.min(full.length, estStart + pasted.length);
+      return {
+        anchorBefore: estStart <= 4 ? "" : full.slice(0, Math.max(0, estStart - 4)),
+        anchorAfter: estEnd >= full.length - 4 ? "" : full.slice(estEnd + 4),
         baseFull: full,
         pastedNormalized: pasted,
         alreadyEdited: true,
@@ -323,16 +339,16 @@ export function createEditTracker({
   }
 
   async function settle({ audioId, pasted, anchorBefore, anchorAfter, latestCurrentText, signal, reason }) {
-    if (signal.aborted) return;
+    if (signal.aborted) return null;
     const loc = locateEditedSegment(anchorBefore, pasted, latestCurrentText, anchorAfter);
-    if (!loc) return;
+    if (!loc) return null;
 
     let existingTerms = [];
     try {
       existingTerms = vocabulary.terms();
     } catch (error) {
       log.warn("auto_learn_vocabulary_unreadable", { error: String(error?.message ?? error) });
-      return;
+      return null;
     }
 
     const topProtected = existingTerms.slice(0, PROMOTE_PROTECT_TOP);
@@ -347,8 +363,10 @@ export function createEditTracker({
       reason,
       candidates: terms.length,
       source,
+      pasted_len: loc.pastedText.length,
+      edited_len: loc.editedSegment.length,
     });
-    if (signal.aborted) return;
+    if (signal.aborted) return null;
 
     const changed = [];
     if (terms.length > 0) {
@@ -377,7 +395,7 @@ export function createEditTracker({
       targetKeys.add(k);
       pairTargets.push(term);
     }
-    if (changed.length === 0 && pairTargets.length === 0) return;
+    if (changed.length === 0 && pairTargets.length === 0) return loc;
 
     const recordedPairs = [];
     if (pairTargets.length > 0 && corrections && typeof corrections.record === "function") {
@@ -396,11 +414,13 @@ export function createEditTracker({
       log.info("vocabulary_learned", { count: changed.length, pairs: recordedPairs.length, source });
       onLearned(changed, recordedPairs);
     }
+    return loc;
   }
 
   async function acquireBaseline(session, pasted) {
     let prevDelay = 0;
     let lastBaseline = null;
+    const fuzzyFrom = Math.max(0, cfg.initialDelaysMs.length - 2);
     for (let attempt = 0; attempt < cfg.initialDelaysMs.length; attempt += 1) {
       const targetAt = cfg.initialDelaysMs[attempt];
       const waitMs = Math.max(0, targetAt - prevDelay);
@@ -413,7 +433,7 @@ export function createEditTracker({
       if (!baseline) continue;
       lastBaseline = baseline;
 
-      const matched = findPastedSpan(baseline, pasted, { allowFuzzy: attempt === cfg.initialDelaysMs.length - 1 });
+      const matched = findPastedSpan(baseline, pasted, { allowFuzzy: attempt >= fuzzyFrom });
       if (matched) return { baseline, ...matched };
     }
     log.info("edit_tracker_baseline_missed", {
@@ -437,19 +457,20 @@ export function createEditTracker({
       const startedAt = now();
       let lastEditAt = startedAt;
       let lastSeenFull = baseFull;
+      let currentPasted = pastedNormalized;
 
-      const snapshotFor = (latestCurrentText, reason) => ({
+      const snapshotFor = (pastedTextSnap, latestCurrentText, reason) => ({
         audioId: session.audioId,
-        pasted: pastedNormalized,
+        pasted: pastedTextSnap,
         anchorBefore,
         anchorAfter,
         latestCurrentText,
         reason,
       });
 
-      if (alreadyEdited && locateEditedSegment(anchorBefore, pastedNormalized, baseFull, anchorAfter)) {
+      if (alreadyEdited && locateEditedSegment(anchorBefore, currentPasted, baseFull, anchorAfter)) {
         session.dirty = true;
-        session.snapshot = snapshotFor(baseFull, "idle");
+        session.snapshot = snapshotFor(currentPasted, baseFull, "idle");
       }
 
       while (!session.aborted && session.polling) {
@@ -477,23 +498,33 @@ export function createEditTracker({
         const elapsed = now() - startedAt;
         if (currentFull !== lastSeenFull) {
           lastSeenFull = currentFull;
-          if (locateEditedSegment(anchorBefore, pastedNormalized, currentFull, anchorAfter)) {
+          // 任何按键变化（包括退格或输入法选词中间态）都刷新编辑时间，避免在选词停顿时提前结算
+          lastEditAt = now();
+          if (locateEditedSegment(anchorBefore, currentPasted, currentFull, anchorAfter)) {
             session.dirty = true;
-            lastEditAt = now();
-            session.snapshot = snapshotFor(currentFull, "idle");
+            session.snapshot = snapshotFor(currentPasted, currentFull, "idle");
           }
         }
 
         if (session.dirty && session.snapshot) {
-          if (now() - lastEditAt >= cfg.idleSettleMs) {
-            await settle({ ...session.snapshot, reason: "idle", signal: session.abortController.signal });
-            return;
-          }
           if (elapsed >= cfg.maxWindowMs) {
             await settle({ ...session.snapshot, reason: "max_window", signal: session.abortController.signal });
             return;
           }
-        } else if (elapsed >= cfg.noEditTimeoutMs) {
+          if (now() - lastEditAt >= cfg.idleSettleMs) {
+            // 停顿结算一轮后推进基线并继续在 60s 窗口内监听后续纠错，避免多步修改后半段漏记
+            const settledLoc = await settle({
+              ...session.snapshot,
+              reason: "idle",
+              signal: session.abortController.signal,
+            });
+            if (session.aborted || !session.polling) return;
+            session.dirty = false;
+            session.snapshot = null;
+            lastEditAt = now();
+            if (settledLoc?.editedSegment) currentPasted = settledLoc.editedSegment;
+          }
+        } else if (elapsed >= cfg.maxWindowMs || now() - lastEditAt >= cfg.noEditTimeoutMs) {
           return;
         }
       }

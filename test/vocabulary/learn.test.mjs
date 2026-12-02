@@ -129,4 +129,22 @@ describe("vocabulary learn helpers", () => {
       { from: "Githb", to: "GitHub" },
     ]);
   });
+
+  it("ignores mid-sentence pure deletion during editing while rescuing single-char CJK homophone fixes", () => {
+    // 退格删掉错词还没打上新词（如把“次时代”删掉，准备输入“次世代”）：判定为未完成编辑，返回 null
+    assert.equal(locateEditedSegment("", "我们今天讨论次时代游戏技术", "我们今天讨论游戏技术"), null);
+    // 打上“次世代”后正常定位，高置信度规则补漏可精准提取“次世代”且不吞进旁边的“讨论/游戏”
+    const loc = locateEditedSegment("", "我们今天讨论次时代游戏技术", "我们今天讨论次世代游戏技术");
+    assert.ok(loc);
+    assert.deepEqual(extractHighConfidenceLocal(loc.pastedText, loc.editedSegment), ["次世代"]);
+    assert.deepEqual(alignCorrectionPairs(loc.pastedText, loc.editedSegment, ["次世代"]), [
+      { from: "次时代", to: "次世代" },
+    ]);
+
+    // 双字同音单字纠错（语意 -> 语义）也能补漏提取，而多字意译改写/常见虚词不误抽
+    assert.deepEqual(extractHighConfidenceLocal("我们今天讨论语意理解", "我们今天讨论语义理解"), ["语义"]);
+    assert.deepEqual(extractHighConfidenceLocal("我们测试一下", "我们验证一下"), []);
+    assert.deepEqual(extractHighConfidenceLocal("这个方案不错", "这个思路很好"), []);
+    assert.deepEqual(extractHighConfidenceLocal("测试一哈效果", "测试一下效果"), []);
+  });
 });
