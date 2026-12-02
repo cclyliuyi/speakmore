@@ -257,3 +257,53 @@ test("controller.testSearch 返回带 ageLabel 的 Top3 测试结果，空输入
   assert.equal(ok.hits.length, 1);
   assert.equal(ok.hits[0].ageLabel, "architecture.md");
 });
+
+test("onCardAction('openNote') 仅对本地笔记调用 openFile 并关闭记忆卡片", async () => {
+  const vault = join(dir, "vault-open-note");
+  mkdirSync(vault, { recursive: true });
+  const noteFile = join(vault, "pipeline.md");
+  writeFileSync(noteFile, "# 语音管线设计\n\n端侧模型需要关注冷启动速度、功耗限制和显存占用上限。");
+
+  const capsules = [];
+  const opened = [];
+  let cardOpen = false;
+
+  controller = createMemoryController({
+    dbFile: join(dir, "data", "memory.db"),
+    isEnabled: () => true,
+    folders: () => [vault],
+    readHistory: () => [],
+    pushCapsule: (p) => capsules.push(p),
+    card: {
+      get isOpen() {
+        return cardOpen;
+      },
+      show() {
+        cardOpen = true;
+      },
+      update() {},
+      hide() {
+        cardOpen = false;
+      },
+    },
+    paste: async () => ({ ok: true }),
+    copy: () => {},
+    openFile: (filePath) => opened.push(filePath),
+  });
+
+  await controller.syncAll();
+  await controller.onDelivered({
+    audioId: "cur-open",
+    kind: "dictate",
+    text: "这次端侧语音管线设计要兼顾冷启动速度、功耗限制以及显存占用上限",
+    durationSeconds: 30,
+  });
+
+  assert.equal(capsules.length, 1);
+  controller.onBarAction({ action: "open", id: capsules[0].id });
+  assert.equal(controller.open, true);
+
+  await controller.onCardAction("openNote");
+  assert.deepEqual(opened, [noteFile]);
+  assert.equal(controller.open, false);
+});

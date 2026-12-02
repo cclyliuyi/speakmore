@@ -22,6 +22,7 @@ function render() {
   $("meta-text").textContent =
     hit.source === "markdown" ? (hit.heading ? `${hit.title} · ${hit.heading}` : hit.title) : hit.ageLabel;
   $("score-tag").textContent = t("memory.card.similarity", { percent: Math.round(hit.score * 100) });
+  $("open-note").hidden = !(hit.source === "markdown" && hit.sourceId);
 
   const total = view.hits.length;
   $("pager").hidden = total <= 1;

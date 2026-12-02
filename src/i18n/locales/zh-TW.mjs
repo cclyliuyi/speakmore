@@ -622,6 +622,7 @@ export default {
       "prev": "上一條",
       "next": "下一條",
       "compare": "對比差異",
+      "openNote": "開啟筆記",
       "comparing": "正在對比這次與上次的差異與遺漏約束…",
       "compareModeLlm": "大模型對比",
       "compareModeLocal": "本機離線快速對比",

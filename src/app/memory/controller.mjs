@@ -35,6 +35,7 @@ export function createMemoryController({
   paste,
   copy,
   complete = null,
+  openFile = null,
   getEmbedder = null,
   onProgress = null,
   watchFolders = false,
@@ -338,6 +339,15 @@ export function createMemoryController({
       }
       if (action === "copy") {
         copy(hit.content);
+        return;
+      }
+      if (action === "openNote") {
+        if (hit.source === "markdown" && hit.sourceId && typeof openFile === "function") {
+          Promise.resolve(openFile(hit.sourceId)).catch((error) =>
+            log.warn?.("memory_open_note_failed", { error: String(error?.message ?? error) }),
+          );
+          close("open_note");
+        }
         return;
       }
       if (action === "append") {

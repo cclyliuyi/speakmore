@@ -109,4 +109,24 @@ describe("vocabulary learn helpers", () => {
       [],
     );
   });
+
+  it("ignores pure insertions (e.g. 匹配 -> 语义匹配) while keeping intra-word ASCII spelling fixes", () => {
+    // 识别原文没念过的纯补充插词（非误识替换）整段跳过
+    assert.equal(locateEditedSegment("", "测试一下匹配效果", "测试一下语义匹配效果"), null);
+    assert.deepEqual(extractTermsLocal("测试一下匹配效果", "测试一下语义匹配效果"), []);
+    assert.deepEqual(extractExistingVocabMatches("测试一下匹配效果", "测试一下语义匹配效果", ["语义匹配"]), []);
+    assert.deepEqual(alignCorrectionPairs("测试一下匹配效果", "测试一下语义匹配效果", ["语义匹配"]), []);
+
+    // 同一句里既有纯补充又有真改错字时，只提取并对齐真改错的词
+    assert.deepEqual(extractTermsLocal("请章伟测试匹配功能", "请张伟测试语义匹配功能"), ["张伟"]);
+    assert.deepEqual(alignCorrectionPairs("请章伟测试匹配功能", "请张伟测试语义匹配功能", ["张伟", "语义匹配"]), [
+      { from: "章伟", to: "张伟" },
+    ]);
+
+    // 英文单词内部少字母拼写补全仍正常提取（Githb -> GitHub）
+    assert.deepEqual(extractTermsLocal("看看 Githb 仓库", "看看 GitHub 仓库"), ["GitHub"]);
+    assert.deepEqual(alignCorrectionPairs("看看 Githb 仓库", "看看 GitHub 仓库", ["GitHub"]), [
+      { from: "Githb", to: "GitHub" },
+    ]);
+  });
 });

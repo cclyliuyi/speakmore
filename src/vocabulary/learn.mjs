@@ -137,6 +137,20 @@ const isAllHan = (text) => {
   return chars.length > 0 && chars.every((c) => HAN_CHAR.test(c));
 };
 
+/** 贴在已有英文词前后/中间补漏字母的拼写修正（如 Githb → GitHub），才允许无删字纯插入 */
+function isIntraAsciiSpellingInsertion(span, editedChars) {
+  if (!/^[A-Za-z]+$/.test(span.to)) return false;
+  const prevIsAscii = span.start > 0 && /[A-Za-z]/.test(editedChars[span.start - 1]);
+  const nextIsAscii = span.end < editedChars.length && /[A-Za-z]/.test(editedChars[span.end]);
+  return prevIsAscii || nextIsAscii;
+}
+
+/** 判断某处改动是否属于纯补充插词（识别原文里根本没念过这部分字，非听写误识） */
+function isPureInsertionSpan(span, editedChars) {
+  if (stripIgnored(span.from) !== "" || stripIgnored(span.to) === "") return false;
+  return !isIntraAsciiSpellingInsertion(span, editedChars);
+}
+
 function normalizeLineEndings(text) {
   return String(text ?? "").replace(/\r\n?/g, "\n");
 }
@@ -273,6 +287,12 @@ export function locateEditedSegment(beforeText, pastedText, currentText, afterTe
   const spans = diffSpans(pasted, editedSegment);
   const meaningful = spans.some((s) => stripIgnored(s.to) !== "" || stripIgnored(s.from) !== "");
   if (!meaningful) return null;
+  // 纯补充插字（例如把“匹配”前头补上“语义”变成“语义匹配”）说明识别原文没念错，不应算词典纠错
+  const editedChars = [...editedSegment];
+  const hasReplacement = spans.some(
+    (s) => stripIgnored(s.from) !== "" || (stripIgnored(s.to) !== "" && isIntraAsciiSpellingInsertion(s, editedChars)),
+  );
+  if (!hasReplacement) return null;
 
   return {
     pastedText: pasted,
@@ -392,6 +412,7 @@ function collectLocalTerms(pastedText, editedSegment, { onlyHighConfidence = fal
 
   for (const span of spans) {
     if (!span.to || stripIgnored(span.to) === "") continue;
+    if (isPureInsertionSpan(span, chars)) continue;
 
     // 检查是不是落在了英文/数字/技术词上（含混排替换如“瑞艾克特→React”“Speakmore→SpeakMore”“Claude→Carbon”）
     const touchesTech =
@@ -438,14 +459,16 @@ export const extractTermsLocal = (pastedText, editedSegment) => collectLocalTerm
 export const extractHighConfidenceLocal = (pastedText, editedSegment) =>
   collectLocalTerms(pastedText, editedSegment, { onlyHighConfidence: true });
 
-export const LEARN_SYSTEM_PROMPT = `你是语音输入法词典学习助手。用户在粘贴语音识别结果后手动修正了几处错误，你要对比“识别原文”和“用户修改后”，找出所有用户手动改对的英文词、型号/品牌/产品名、缩略词、人名/称呼或专业术语，放入个人词典以便下次准确识别。
+export const LEARN_SYSTEM_PROMPT = `你是语音输入法词典学习助手。用户在粘贴语音识别结果后手动改了几处地方，你要对比“识别原文”和“用户修改后”，只提取真正属于“语音识别误识（同音、近音、中英音译、拼写偏误）”且值得放进个人词典的专有词条（人名、称呼、型号/品牌/产品名、缩略词、英文词、专业术语）。
 
-规则：
-1. 只要“用户修改后”把某个人名、称呼、公司/模型/产品名、专业术语、缩略词或英文单词替换改对（包括同音错字或误识词，如 玉老师→于老师、画梅太→华镁钛、错误音射→错误映射、Adobe→Anthropic、Claude→Carbon），都必须提取改后的词条。
-2. 中文人名必须连姓带名完整提取（例如“章伟→张伟”要提取“张伟”，“司马意→司马懿”要提取“司马懿”），绝不要只输出单字。
+必须严格遵守以下规则：
+1. 只有当“识别原文”里有对应片段被替换掉，且“用户修改后”与被换掉的片段发音相近/同音/音译或拼写误识（如 玉老师→于老师、画梅太→华镁钛、错误音射→错误映射、章伟→张伟、K metal→Kymeta、Adobe→Anthropic、Claude→Carbon），才提取改后的词条。
+2. 中文人名必须连姓带名完整提取（如 章伟→张伟 提取“张伟”，司马意→司马懿 提取“司马懿”），绝不提取单字。
 3. 英文词、品牌名、代码/框架名保留正确大小写（如 GitHub、TypeScript、SpeakMore、Carbon、Neon）。
-4. 只改了标点、语气词、语法措辞、纯删减或末尾接着新打的普通句子时，不要提取，返回空数组 []。
-5. 只输出一个 JSON 字符串数组（如 ["Carbon", "Neon", "张伟"]），不要任何解释、前后缀或 Markdown 标题。`;
+4. 【严禁提取】纯补充/漏说后手动插入的词（原文里根本没念过那几个字，如 匹配→语义匹配、开会→下午开会、系统→本地系统）。
+5. 【严禁提取】用户自己改写表达/换用含义完全不同的近义或不同词（语音发音差异很大、非识别错误，如 测试→验证、方案→思路、不错→很好、删掉重写等）。
+6. 只改了标点、语气词、语法措辞或末尾接着新打的普通句子时，返回空数组 []。
+7. 只输出一个 JSON 字符串数组（如 ["Carbon", "Neon", "张伟"]），不要任何解释、前后缀或 Markdown 标题。`;
 
 export function learnUserInput({ pastedText, editedSegment }) {
   const safePasted = normalizeLineEndings(pastedText).replace(CJK_CLOSING_TAG, "<\\/$1>");
@@ -513,7 +536,10 @@ export function extractExistingVocabMatches(pastedText, editedSegment, existingT
     return [];
   }
 
-  const changedSpans = diffSpans(pasted, edited).filter((s) => stripIgnored(s.to) !== "");
+  const editedChars = [...edited];
+  const changedSpans = diffSpans(pasted, edited).filter(
+    (s) => stripIgnored(s.to) !== "" && !isPureInsertionSpan(s, editedChars),
+  );
   if (changedSpans.length === 0) return [];
 
   const pastedKey = termKey(pasted);
@@ -666,6 +692,18 @@ export function alignCorrectionPairs(pastedText, editedSegment, learnedTerms) {
 
     const overlapping = spans.filter((s) => s.bEnd > bStartIdx && s.bStart < bEndIdx);
     if (overlapping.length === 0) continue;
+    const hasTech = toChars.some((ch) => TECH_CHAR.test(ch));
+    // 若改动全都是无替换来源的纯插入（如 匹配 → 语义匹配），不生成误识映射对（英文词内拼写补漏如 Githb → GitHub 除外）
+    const hasReplacedSource = overlapping.some(
+      (s) =>
+        s.aEnd > s.aStart ||
+        (hasTech &&
+          isIntraAsciiSpellingInsertion(
+            { from: "", to: b.slice(s.bStart, s.bEnd).join(""), start: s.bStart, end: s.bEnd },
+            b,
+          )),
+    );
+    if (!hasReplacedSource) continue;
 
     const first = overlapping[0];
     const last = overlapping[overlapping.length - 1];
@@ -675,7 +713,6 @@ export function alignCorrectionPairs(pastedText, editedSegment, learnedTerms) {
     const aStart = Math.max(0, first.aStart - prefixMatch);
     const aEnd = Math.min(m, last.aEnd + suffixMatch);
 
-    const hasTech = toChars.some((ch) => TECH_CHAR.test(ch));
     let from = hasTech ? expandTechEdges(aStart, aEnd) : normalizeTerm(a.slice(aStart, aEnd).join(""));
 
     if (!from || termLength(from) < 2) {

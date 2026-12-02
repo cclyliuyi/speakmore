@@ -1296,6 +1296,7 @@ async function main() {
     paste: (text) => helper.paste(text),
     copy: (text) => clipboard.writeText(text),
     complete: compareViaModel,
+    openFile: (filePath) => shell.openPath(filePath),
     getEmbedder: getMemoryEmbedder,
     onProgress: () => setupChanged(),
     watchFolders: !e2e,

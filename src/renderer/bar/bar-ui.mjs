@@ -268,7 +268,9 @@ export function createBarUi({
     if (view !== View.HIDDEN) return;
     syncCapture();
     body.dataset.shown = "false";
+    clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
+      hideTimer = null;
       if (view === View.HIDDEN && memoryCapsule === null) {
         host.setVisible(false);
         body.dataset.view = View.HIDDEN;
@@ -277,6 +279,8 @@ export function createBarUi({
   }
 
   function hide() {
+    clearTimeout(hideTimer);
+    hideTimer = null;
     view = View.HIDDEN;
     chipOpen = false;
     // 收起来时暂定文字一并丢掉：下一次开口不许先闪出上一次的字
@@ -293,6 +297,7 @@ export function createBarUi({
     // 样子先不换：照着现在的样子淡出去，淡完再把窗口收起来
     body.dataset.shown = "false";
     hideTimer = setTimeout(() => {
+      hideTimer = null;
       if (view === View.HIDDEN && memoryCapsule === null) {
         host.setVisible(false);
         body.dataset.view = View.HIDDEN;
@@ -310,6 +315,7 @@ export function createBarUi({
       // 还是这个样子、这句话：不重画，免得把正在放的动画和"过几秒收起来"的定时器重新开始
       if (next === view && (text ?? "") === message.textContent) return;
       clearTimeout(hideTimer);
+      hideTimer = null;
       if (next === View.HIDDEN) {
         hide();
         return;
@@ -339,11 +345,14 @@ export function createBarUi({
     /** 展示或排队展示跨时间语义共振胶囊 */
     showMemory(capsule) {
       if (!capsule) return;
-      clearTimeout(hideTimer);
       if (view === View.HIDDEN) {
+        clearTimeout(hideTimer);
+        hideTimer = null;
         renderMemoryCapsule(capsule);
       } else if (view === View.DONE || view === View.NOTICE) {
+        // 绝不取消当前打勾/提示的收尾定时器，等它正常结束后无缝切换成记忆胶囊
         pendingMemory = capsule;
+        if (hideTimer === null) hideTimer = setTimeout(hide, 50);
       }
     },
 

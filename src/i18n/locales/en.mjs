@@ -522,6 +522,7 @@ export default {
       prev: "Previous",
       next: "Next",
       compare: "Compare diff",
+      openNote: "Open note",
       comparing: "Comparing differences and missed constraints…",
       compareModeLlm: "AI comparison",
       compareModeLocal: "Offline quick comparison",

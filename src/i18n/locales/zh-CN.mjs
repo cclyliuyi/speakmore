@@ -496,6 +496,7 @@ export default {
       prev: "上一条",
       next: "下一条",
       compare: "对比差异",
+      openNote: "打开笔记",
       comparing: "正在对比这次与上次的差异与遗漏约束…",
       compareModeLlm: "大模型对比",
       compareModeLocal: "本机离线快速对比",
