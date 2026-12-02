@@ -229,3 +229,31 @@ test("watchFolders 开启后新增笔记无需手动扫描即可自动增量建�
   }
   assert.equal(controller.stats().noteFiles, 2);
 });
+
+test("controller.testSearch 返回带 ageLabel 的 Top3 测试结果，空输入或云端失败不静默误报", async () => {
+  const vault = join(dir, "vault-test-search");
+  mkdirSync(vault, { recursive: true });
+  writeFileSync(join(vault, "architecture.md"), "# 语音管线设计\n\n端侧模型需要关注冷启动速度与显存占用上限。");
+
+  controller = createMemoryController({
+    dbFile: join(dir, "data", "memory.db"),
+    isEnabled: () => true,
+    folders: () => [vault],
+    readHistory: () => [],
+    pushCapsule: () => {},
+    card: { isOpen: false, show() {}, update() {}, hide() {} },
+    paste: async () => ({ ok: true }),
+    copy: () => {},
+  });
+
+  await controller.syncAll();
+
+  const empty = await controller.testSearch("   ");
+  assert.equal(empty.ok, false);
+
+  const ok = await controller.testSearch("端侧模型冷启动和显存占用");
+  assert.equal(ok.ok, true);
+  assert.equal(ok.scanned, 1);
+  assert.equal(ok.hits.length, 1);
+  assert.equal(ok.hits[0].ageLabel, "architecture.md");
+});

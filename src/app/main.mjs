@@ -1936,6 +1936,7 @@ async function main() {
     const apiKey = typedKey || memoryEmbedKey()?.apiKey || fallbackCustom;
     return testCloudEmbedding({ baseUrl: normalizedUrl, apiKey, model });
   });
+  handle("memory:test-search", (_event, text) => memory.testSearch(text));
   handle("memory:add-folder", async () => {
     const picked = await dialog.showOpenDialog(hubWindow ?? undefined, {
       title: t("preferences.memory.pickTitle"),

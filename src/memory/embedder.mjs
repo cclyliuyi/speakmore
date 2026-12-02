@@ -232,6 +232,9 @@ export function encodeVector(vec) {
 /** @param {Uint8Array | Buffer} bytes */
 export function decodeVector(bytes) {
   if (!bytes || bytes.byteLength === 0) return new Float32Array(0);
+  if (bytes.byteOffset % 4 === 0 && bytes.byteLength % 4 === 0) {
+    return new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+  }
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return new Float32Array(copy.buffer);

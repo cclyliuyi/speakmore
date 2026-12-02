@@ -386,6 +386,22 @@ export function createMemoryController({
       return store.stats();
     },
 
+    async testSearch(text) {
+      try {
+        const res = await store.testSearch({ text, embedder: currentEmbedder(), limit: 3 });
+        if (!res.ok) return res;
+        return {
+          ...res,
+          hits: res.hits.map((item) => ({
+            ...item,
+            ageLabel: item.source === "markdown" ? item.title : formatRelativeAge(item.createdAt),
+          })),
+        };
+      } catch (error) {
+        return { ok: false, error: String(error?.message ?? error) };
+      }
+    },
+
     clear() {
       this.cancelSync();
       close("cleared");

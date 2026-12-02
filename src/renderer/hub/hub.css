@@ -1594,6 +1594,83 @@
   margin-top: 0.25rem;
 }
 
+.memory-test {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+}
+
+.memory-test-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.memory-test-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.memory-test-results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-test-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  background: var(--fill-thin);
+  border-radius: var(--radius-block);
+  box-shadow: var(--ring);
+}
+
+.memory-test-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.memory-test-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-body);
+  color: var(--ink);
+}
+
+.memory-test-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memory-test-score {
+  flex-shrink: 0;
+  font-size: var(--text-micro);
+  color: var(--ink-2);
+}
+
+.memory-test-score[data-pass="true"] {
+  color: var(--ok);
+}
+
+.memory-test-snippet {
+  margin: 0;
+  font-size: var(--text-micro);
+  line-height: 1.45;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nav-item,
   .menu-item,

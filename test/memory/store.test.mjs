@@ -148,3 +148,66 @@ test("syncFolders 支持 AbortSignal 中途取消且保留原有索引完整", a
   assert.equal(calls, 2);
   assert.equal(store.stats().noteFiles, 1);
 });
+
+test("按当前 model+dim 在 SQL 过滤候选且云端默认阈值 0.62 生效；testSearch 返回 Top3 与阈值判定", async () => {
+  const vault = join(dir, "vault-mixed");
+  mkdirSync(vault, { recursive: true });
+  writeFileSync(join(vault, "arch.md"), "# 端侧音频架构\n\n功耗与内存占用是端侧音频采样链路的首要工程约束。");
+  writeFileSync(join(vault, "other.md"), "# 采购清单\n\n本周采购咖啡豆、过滤纸和手冲壶温度计，顺便核对物流单号。");
+
+  // 先用本地模型索引，制造 local-hash-v1 历史片段
+  await store.syncFolders([vault], { embedder });
+
+  // 再单独追加云端模型向量：[1, 0, 0, 0] vs [0.68, 0.7332, 0, 0] 余弦相似度约为 0.68（大于 0.62、小于旧的 0.78）
+  const cloudDocs = {
+    arch: [0.68, Math.sqrt(1 - 0.68 * 0.68), 0, 0],
+    other: [0.2, Math.sqrt(1 - 0.2 * 0.2), 0, 0],
+  };
+  const cloudEmbedder = {
+    model: "Qwen/Qwen3-Embedding-0.6B",
+    isLocal: false,
+    async embed(text) {
+      if (text.includes("端侧") && text.includes("测试检索")) {
+        return { model: "Qwen/Qwen3-Embedding-0.6B", vec: new Float32Array([1, 0, 0, 0]), isLocal: false };
+      }
+      const vec = text.includes("端侧音频") ? cloudDocs.arch : cloudDocs.other;
+      return { model: "Qwen/Qwen3-Embedding-0.6B", vec: new Float32Array(vec), isLocal: false };
+    },
+    async embedBatch(texts) {
+      return Promise.all(texts.map((t) => this.embed(t)));
+    },
+  };
+
+  await store.syncFolders([vault], { embedder: cloudEmbedder });
+  // 再插入一条只存在于 local-hash-v1 下的记录，验证云端检索不被无关模型干扰
+  await store.indexDictation({
+    id: "local-only",
+    text: "测试检索端侧音频架构功耗与内存占用瓶颈的本地旧模型记录",
+    createdAt: "2026-10-01T00:00:00.000Z",
+    embedder,
+  });
+
+  const hits = await store.search({
+    text: "测试检索一下端侧音频架构相关的历史笔记与功耗约束，看看这次能不能达到触发阈值",
+    duration: 28,
+    embedder: cloudEmbedder,
+  });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].title, "arch.md");
+  assert.ok(hits[0].score >= 0.62 && hits[0].score < 0.78);
+
+  const probe = await store.testSearch({
+    text: "测试检索一下端侧音频架构",
+    embedder: cloudEmbedder,
+  });
+  assert.equal(probe.ok, true);
+  assert.equal(probe.model, "Qwen/Qwen3-Embedding-0.6B");
+  assert.equal(probe.dim, 4);
+  assert.equal(probe.threshold, 0.62);
+  assert.equal(probe.scanned, 2);
+  assert.equal(probe.hits.length, 2);
+  assert.equal(probe.hits[0].title, "arch.md");
+  assert.equal(probe.hits[0].aboveThreshold, true);
+  assert.equal(probe.hits[1].title, "other.md");
+  assert.equal(probe.hits[1].aboveThreshold, false);
+});

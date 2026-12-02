@@ -2,15 +2,18 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { decodeVector, encodeVector, hybridScore, LOCAL_EMBED_MODEL } from "./embedder.mjs";
+import { cosineSimilarity, decodeVector, encodeVector, hybridScore, LOCAL_EMBED_MODEL } from "./embedder.mjs";
 import { chunkMarkdown, scanMarkdownFolderAsync } from "./markdown.mjs";
 
 // 跨时间语义共振的独立向量存储（<SPEAKMORE_HOME>/data/memory.db）。
 // 独立于 history.db，不会影响现有历史表的版本迁移和回退。
 
-const SCHEMA_VERSION = 1;
+export const DEFAULT_LOCAL_THRESHOLD = 0.26;
+export const DEFAULT_CLOUD_THRESHOLD = 0.62;
+
+const SCHEMA_VERSION = 2;
 const MIN_INDEX_CHARS = 25;
-const MAX_LOCAL_SCAN_CHUNKS = 8000;
+const MAX_SCAN_CHUNKS = 100000;
 const FATAL_HTTP_STATUS = new Set([400, 401, 403, 404]);
 const yieldTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -54,39 +57,44 @@ function migrate(db) {
   }
   db.exec("BEGIN");
   try {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS memory_chunks (
-        id         TEXT PRIMARY KEY,
-        source     TEXT NOT NULL,
-        source_id  TEXT NOT NULL,
-        folder     TEXT,
-        title      TEXT NOT NULL,
-        heading    TEXT,
-        content    TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        model      TEXT NOT NULL,
-        dim        INTEGER NOT NULL,
-        vec        BLOB NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS memory_chunks_source ON memory_chunks (source, source_id);
-      CREATE INDEX IF NOT EXISTS memory_chunks_folder ON memory_chunks (folder);
+    if (current < 1) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS memory_chunks (
+          id         TEXT PRIMARY KEY,
+          source     TEXT NOT NULL,
+          source_id  TEXT NOT NULL,
+          folder     TEXT,
+          title      TEXT NOT NULL,
+          heading    TEXT,
+          content    TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          model      TEXT NOT NULL,
+          dim        INTEGER NOT NULL,
+          vec        BLOB NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS memory_chunks_source ON memory_chunks (source, source_id);
+        CREATE INDEX IF NOT EXISTS memory_chunks_folder ON memory_chunks (folder);
 
-      CREATE TABLE IF NOT EXISTS memory_files (
-        folder     TEXT NOT NULL,
-        file_path  TEXT PRIMARY KEY,
-        mtime_ms   REAL NOT NULL,
-        size       INTEGER NOT NULL,
-        sha256     TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
+        CREATE TABLE IF NOT EXISTS memory_files (
+          folder     TEXT NOT NULL,
+          file_path  TEXT PRIMARY KEY,
+          mtime_ms   REAL NOT NULL,
+          size       INTEGER NOT NULL,
+          sha256     TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
 
-      CREATE TABLE IF NOT EXISTS memory_dismissed (
-        current_hash TEXT NOT NULL,
-        chunk_id     TEXT NOT NULL,
-        created_at   TEXT NOT NULL,
-        PRIMARY KEY (current_hash, chunk_id)
-      );
-    `);
+        CREATE TABLE IF NOT EXISTS memory_dismissed (
+          current_hash TEXT NOT NULL,
+          chunk_id     TEXT NOT NULL,
+          created_at   TEXT NOT NULL,
+          PRIMARY KEY (current_hash, chunk_id)
+        );
+      `);
+    }
+    if (current < 2) {
+      db.exec("CREATE INDEX IF NOT EXISTS memory_chunks_model_dim ON memory_chunks (model, dim, created_at DESC)");
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -157,12 +165,76 @@ export function openMemoryStore(dbFile) {
     VALUES (?, ?, ?)
   `);
   const listDismissed = db.prepare("SELECT chunk_id AS chunkId FROM memory_dismissed WHERE current_hash = ?");
-  const selectCandidates = db.prepare(
-    `SELECT id, source, source_id AS sourceId, folder, title, heading, content, created_at AS createdAt, model, dim, vec
+  const selectCloudCandidates = db.prepare(
+    `SELECT id, source, source_id AS sourceId, created_at AS createdAt, vec
      FROM memory_chunks
+     WHERE model = ? AND dim = ?
      ORDER BY created_at DESC
      LIMIT ?`,
   );
+  const selectLocalCandidates = db.prepare(
+    `SELECT id, source, source_id AS sourceId, folder, title, heading, content, created_at AS createdAt, vec
+     FROM memory_chunks
+     WHERE model = ? AND dim = ?
+     ORDER BY created_at DESC
+     LIMIT ?`,
+  );
+  const selectChunkById = db.prepare(
+    `SELECT id, source, source_id AS sourceId, folder, title, heading, content, created_at AS createdAt
+     FROM memory_chunks
+     WHERE id = ?`,
+  );
+
+  function scoreCandidates({
+    cleaned,
+    query,
+    minScore,
+    excludeId = null,
+    cutoffMs = null,
+    dismissed = null,
+    limit = 3,
+  }) {
+    const candidates = query.isLocal
+      ? selectLocalCandidates.all(LOCAL_EMBED_MODEL, query.vec.length, MAX_SCAN_CHUNKS)
+      : selectCloudCandidates.all(query.model, query.vec.length, MAX_SCAN_CHUNKS);
+    const scored = [];
+
+    for (const row of candidates) {
+      if (dismissed?.has(row.id)) continue;
+      if (excludeId && row.source === "dictation" && row.sourceId === excludeId) continue;
+      if (cutoffMs != null && row.source === "dictation" && Date.parse(row.createdAt) > cutoffMs) continue;
+
+      const docVec = decodeVector(row.vec);
+      const score = query.isLocal
+        ? hybridScore(cleaned, query.vec, row.content, docVec, { mode: "local" })
+        : cosineSimilarity(query.vec, docVec);
+      if (score >= minScore) scored.push({ row, score });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    // 同一来源文档/同一条语音只留得分最高的一块
+    const hits = [];
+    const seenSource = new Set();
+    for (const { row, score } of scored) {
+      const key = `${row.source}:${row.sourceId}`;
+      if (seenSource.has(key)) continue;
+      seenSource.add(key);
+      const detail = query.isLocal ? row : (selectChunkById.get(row.id) ?? row);
+      hits.push({
+        id: detail.id,
+        source: detail.source,
+        sourceId: detail.sourceId,
+        folder: detail.folder ?? null,
+        title: detail.title ?? "",
+        heading: detail.heading ?? null,
+        content: detail.content ?? "",
+        createdAt: detail.createdAt,
+        score: Number(score.toFixed(4)),
+      });
+      if (hits.length >= limit) break;
+    }
+    return { scanned: candidates.length, hits };
+  }
 
   return {
     /**
@@ -389,51 +461,36 @@ export function openMemoryStore(dbFile) {
       const currentHash = hashText(cleaned);
       const dismissed = new Set(listDismissed.all(currentHash).map((row) => row.chunkId));
       const cutoffMs = now().getTime() - cooldownHours * 3600 * 1000;
+      const minScore = threshold ?? (query.isLocal ? DEFAULT_LOCAL_THRESHOLD : DEFAULT_CLOUD_THRESHOLD);
 
-      const minScore = threshold ?? (query.isLocal ? 0.26 : 0.78);
-      const candidates = selectCandidates.all(MAX_LOCAL_SCAN_CHUNKS);
-      const scored = [];
+      return scoreCandidates({ cleaned, query, minScore, excludeId, cutoffMs, dismissed, limit }).hits;
+    },
 
-      for (const row of candidates) {
-        if (dismissed.has(row.id)) continue;
-        if (excludeId && row.source === "dictation" && row.sourceId === excludeId) continue;
-        if (row.source === "dictation" && Date.parse(row.createdAt) > cutoffMs) continue;
-        if (row.dim !== query.vec.length) continue;
-        // 云端模型不同时跳过，避免跨向量空间直接做点积
-        if (!query.isLocal && row.model !== query.model) continue;
-        if (query.isLocal && row.model !== LOCAL_EMBED_MODEL) continue;
+    /**
+     * 设置页测试检索：无冷却期和字数门槛，按当前模型返回 Top N 真实命中与是否达到自动提醒阈值。
+     */
+    async testSearch({ text, embedder, limit = 3 }) {
+      const cleaned = String(text ?? "").trim();
+      if (!cleaned) return { ok: false, error: "请输入要测试检索的句子" };
 
-        const docVec = decodeVector(row.vec);
-        const score = hybridScore(cleaned, query.vec, row.content, docVec, {
-          mode: query.isLocal ? "local" : "cloud",
-        });
-        if (score >= minScore) {
-          scored.push({
-            id: row.id,
-            source: row.source,
-            sourceId: row.sourceId,
-            folder: row.folder,
-            title: row.title,
-            heading: row.heading,
-            content: row.content,
-            createdAt: row.createdAt,
-            score: Number(score.toFixed(4)),
-          });
-        }
-      }
+      const startedAt = performance.now();
+      const [query] = await embedder.embedBatch([cleaned], { fallback: false });
+      const defaultThreshold = query.isLocal ? DEFAULT_LOCAL_THRESHOLD : DEFAULT_CLOUD_THRESHOLD;
+      const { scanned, hits } = scoreCandidates({ cleaned, query, minScore: 0, limit });
 
-      scored.sort((a, b) => b.score - a.score);
-      // 同一来源文档/同一条语音只留得分最高的一块
-      const deduped = [];
-      const seenSource = new Set();
-      for (const hit of scored) {
-        const key = `${hit.source}:${hit.sourceId}`;
-        if (seenSource.has(key)) continue;
-        seenSource.add(key);
-        deduped.push(hit);
-        if (deduped.length >= limit) break;
-      }
-      return deduped;
+      return {
+        ok: true,
+        model: query.model,
+        isLocal: Boolean(query.isLocal),
+        dim: query.vec.length,
+        threshold: defaultThreshold,
+        scanned,
+        latencyMs: Math.max(1, Math.round(performance.now() - startedAt)),
+        hits: hits.map((hit) => ({
+          ...hit,
+          aboveThreshold: hit.score >= defaultThreshold,
+        })),
+      };
     },
 
     /** 记下用户主动标记为“不相关”的命中，避免后续再反复浮现 */

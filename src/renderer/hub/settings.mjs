@@ -622,6 +622,111 @@ export function createSettings({ refresh }) {
     runEmbedConnectivityTest($("memory-embed-summary-test"), {}),
   );
 
+  function renderTestSearchResults(hits) {
+    const list = $("memory-test-results");
+    if (!hits || hits.length === 0) {
+      list.replaceChildren();
+      list.hidden = true;
+      return;
+    }
+    list.hidden = false;
+    list.replaceChildren(
+      ...hits.map((hit) => {
+        const li = document.createElement("li");
+        li.className = "memory-test-item";
+
+        const head = document.createElement("div");
+        head.className = "memory-test-head";
+
+        const titleWrap = document.createElement("div");
+        titleWrap.className = "memory-test-title";
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        tag.textContent =
+          hit.source === "markdown"
+            ? t("preferences.memory.testQuerySourceMarkdown")
+            : t("preferences.memory.testQuerySourceDictation");
+        const titleText = document.createElement("span");
+        titleText.className = "memory-test-title-text";
+        const label = hit.heading ? `${hit.ageLabel || hit.title} · ${hit.heading}` : hit.ageLabel || hit.title;
+        titleText.textContent = label;
+        titleText.title = label;
+        titleWrap.append(tag, titleText);
+
+        const score = document.createElement("span");
+        score.className = "memory-test-score";
+        score.dataset.pass = hit.aboveThreshold ? "true" : "false";
+        const percent = Math.round((hit.score ?? 0) * 100);
+        score.textContent = hit.aboveThreshold
+          ? t("preferences.memory.testQueryPass", { percent })
+          : t("preferences.memory.testQueryBelow", { percent });
+
+        head.append(titleWrap, score);
+
+        const snippet = document.createElement("p");
+        snippet.className = "memory-test-snippet";
+        const compact = String(hit.content ?? "")
+          .replace(/\s+/g, " ")
+          .trim();
+        snippet.textContent = compact.length > 120 ? `${compact.slice(0, 120)}…` : compact;
+
+        li.append(head, snippet);
+        return li;
+      }),
+    );
+  }
+
+  async function runMemoryTestSearch() {
+    const query = $("memory-test-query").value.trim();
+    const btn = $("memory-test-run");
+    const list = $("memory-test-results");
+    list.hidden = true;
+    list.replaceChildren();
+    if (!query) {
+      showNote("memory-test-meta", t("preferences.memory.testQueryPlaceholder"));
+      return;
+    }
+    btn.disabled = true;
+    showNote("memory-test-meta", t("preferences.memory.testQuerySearching"));
+    try {
+      const res = await window.speakmore.testMemorySearch(query);
+      if (!res?.ok) {
+        showNote("memory-test-meta", t("preferences.memory.failed", { reason: res?.error ?? "" }), "problem");
+        return;
+      }
+      const engine = formatEmbedEngine(res.model, res.isLocal);
+      if (res.scanned === 0) {
+        showNote("memory-test-meta", t("preferences.memory.testQueryEmptyIndex", { engine }), "problem");
+        return;
+      }
+      const threshold = Math.round((res.threshold ?? 0) * 100);
+      const meta = t("preferences.memory.testQueryMeta", {
+        engine,
+        scanned: res.scanned,
+        ms: res.latencyMs,
+        threshold,
+      });
+      if (!res.hits || res.hits.length === 0) {
+        showNote("memory-test-meta", `${meta} · ${t("preferences.memory.testQueryNoHit")}`);
+        return;
+      }
+      showNote("memory-test-meta", meta, res.hits[0].aboveThreshold ? "ok" : "");
+      renderTestSearchResults(res.hits);
+    } catch (error) {
+      showNote("memory-test-meta", t("preferences.memory.failed", { reason: describeError(error) }), "problem");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  $("memory-test-run").addEventListener("click", runMemoryTestSearch);
+  $("memory-test-query").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      runMemoryTestSearch();
+    }
+  });
+
   // 程序坞里显示不显示：主进程当场换
   $("dock-icon").addEventListener("change", async (event) => {
     showNote("general-problem", null);

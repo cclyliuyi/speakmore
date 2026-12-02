@@ -553,6 +553,15 @@
               </div>
             </div>
             <p class="setting-note" id="memory-embed-note" role="status" hidden></p>
+            <div class="memory-test">
+              <label class="setting-label" for="memory-test-query" data-i18n="preferences.memory.testQueryLabel">Test retrieval</label>
+              <div class="memory-test-row">
+                <input type="text" class="input" id="memory-test-query" data-i18n-placeholder="preferences.memory.testQueryPlaceholder" spellcheck="false" />
+                <button type="button" class="button small" id="memory-test-run" data-i18n="preferences.memory.testQueryRun">Test search</button>
+              </div>
+              <p class="setting-note" id="memory-test-meta" role="status" hidden></p>
+              <ul class="memory-test-results" id="memory-test-results" hidden></ul>
+            </div>
           </div>
           <!-- 从终端启动时登记不了开机启动，整行不显示 -->
           <div class="setting" id="open-at-login-row">
